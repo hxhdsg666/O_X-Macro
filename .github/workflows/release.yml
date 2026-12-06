@@ -13,6 +13,7 @@ jobs:
   build:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
@@ -21,18 +22,22 @@ jobs:
             runner: windows-latest
             target: win
             artifact: O_X_Macro_Setup_x64.exe
+            optional: false
           - label: Windows ARM64
             runner: windows-11-arm
             target: win
             artifact: O_X_Macro_Setup_arm64.exe
+            optional: true
           - label: macOS ARM64
             runner: macos-latest
             target: mac
             artifact: O_X_Macro_macOS_arm64.tar.gz
+            optional: true
           - label: Linux x64
             runner: ubuntu-latest
             target: linux
             artifact: O_X_Macro_Linux_x64.tar.gz
+            optional: true
 
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +90,7 @@ jobs:
   release:
     name: Publish Release
     needs: build
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
