@@ -56,12 +56,17 @@ jobs:
         shell: pwsh
         run: |
           python packaging/build.py --target win --no-installer
-          $dist = "packaging/output/O_X Macro"
-          # GitHub Windows runner 自带 Inno Setup 6
+          # ISCC 把 .iss 内的相对路径按脚本所在目录(packaging/)解析，
+          # 所以这里必须传绝对路径，避免拼成 packaging/packaging/output
+          $root = (Get-Location).Path
+          $dist = Join-Path $root "packaging/output/O_X Macro"
+          $outDir = Join-Path $root "packaging/output"
+          $iss = Join-Path $root "packaging/O_X_Macro.iss"
+          # GitHub Windows runner 自带 Inno Setup 6；中文语言文件随仓库提供
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-            "/DAppBuildDir=$dist" "/DAppOutputDir=packaging/output" `
-            "packaging/O_X_Macro.iss"
-          Rename-Item -Path "packaging/output/O_X_Macro_Setup.exe" `
+            "/DAppBuildDir=$dist" "/DAppOutputDir=$outDir" `
+            "$iss"
+          Rename-Item -Path (Join-Path $outDir "O_X_Macro_Setup.exe") `
             -NewName "${{ matrix.artifact }}"
 
       - name: Build (macOS)
