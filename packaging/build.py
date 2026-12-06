@@ -29,7 +29,7 @@ MAIN = ROOT / "main.py"
 
 
 def run(cmd: list[str], **kw) -> None:
-    print("\n$ " + " ".join(str(c) for c in cmd))
+    print("\n$ " + " ".join(str(c) for c in cmd), flush=True)
     subprocess.run([str(c) for c in cmd], cwd=ROOT, check=True, **kw)
 
 
@@ -80,11 +80,11 @@ def build_onedir(target: str) -> Path:
 def build_installer(dist: Path) -> Path | None:
     """Windows 上调用 Inno Setup 生成 setup.exe。"""
     if platform.system() != "Windows":
-        print("非 Windows，跳过 setup.exe（CI 会分别打包）")
+        print("Non-Windows: skipping setup.exe (built separately in CI)", flush=True)
         return None
     iscc = find_inno()
     if iscc is None:
-        print("未找到 Inno Setup，跳过 setup.exe；可用 --no-installer 明确跳过")
+        print("Inno Setup not found: skipping setup.exe (use --no-installer to skip explicitly)", flush=True)
         return None
     iss = Path(__file__).resolve().parent / "O_X_Macro.iss"
     run([iscc, str(iss), f"/DAppBuildDir={dist}", f"/DAppOutputDir={OUT}"])
@@ -103,14 +103,14 @@ def main() -> None:
         sysname = platform.system()
         target = {"Windows": "win", "Darwin": "mac", "Linux": "linux"}.get(sysname, "win")
 
-    print(f"打包目标: {target}")
+    print(f"Build target: {target}", flush=True)
     dist = build_onedir(target)
-    print(f"onedir 产物: {dist}")
+    print(f"onedir output: {dist}", flush=True)
 
     if not args.no_installer and target == "win":
         exe = build_installer(dist)
         if exe:
-            print(f"安装包: {exe}")
+            print(f"Installer: {exe}", flush=True)
 
 
 if __name__ == "__main__":
