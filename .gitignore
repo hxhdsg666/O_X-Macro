@@ -1,0 +1,36 @@
+# ---- 工作记忆与开发过程（含本机路径、历史备份，绝不入库）----
+.workbuddy/
+design/
+
+# ---- 旧打包产物（安装包走 GitHub Releases，不进源码仓）----
+release/
+build/
+build_v*/
+dist/
+*.egg-info/
+
+# ---- Python 缓存 ----
+__pycache__/
+*.py[cod]
+*.so
+
+# ---- 本机凭据 / 用户数据（绝不入库）----
+*.git-credentials
+.git-credentials
+config.json
+coords.json
+wallpaper.json
+*.local.json
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+
+# ---- 打包中间产物 ----
+packaging/output/
+packaging/_build/
+*.spec.bak
+*.log
+.DS_Store
+Thumbs.db

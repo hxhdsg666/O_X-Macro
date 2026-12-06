@@ -1,0 +1,794 @@
+# -*- coding: utf-8 -*-
+"""连点器：真正会点的那一页。
+
+左栏是"节奏参数"（间隔 / 位置 / 曲线 / 次数 / 延迟），
+右栏是"触发与输出"（触发键、输出键、按住时长）和坐标预设。
+键位绑定、屏幕取点、预设管理都在这一层串起来。
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+    QVBoxLayout, QWidget,
+)
+
+from .. import config, i18n, theme
+from ..core import hotkeys, power, unified
+from ..core.clicker import ClickConfig, ClickerEngine, TriggerWatcher
+from ..core.keys import DEFAULT_OUTPUT, DEFAULT_TRIGGER, KeyBind
+from ..core.picker import NameCoordDialog, ScreenPicker
+from ..core.presets import PresetStore
+from ..widgets import (
+    Block, Card, ChipRow, NumberBox, PowerButton, Segmented, SliderRow, Stat, hline,
+)
+from ._common import BindField, ResponsivePage, form_row, left_output_guard, ruled
+
+RHYTHMS = [("steady", "稳定"), ("ramp", "越点越快"), ("wave", "呼吸节奏")]
+
+
+def _num(cfg: dict, key: str, default, low, high):
+    """从配置读数值，越界或坏值都夹回合法区间（保留 0.1ms 这类小数）。"""
+    try:
+        v = cfg.get(key, default)
+        return max(low, min(high, float(v))) if isinstance(v, float) else max(
+            int(low), min(int(high), int(v)))
+    except Exception:
+        return default
+
+
+# ---------------------------------------------------------------------------
+# 复合控件
+# ---------------------------------------------------------------------------
+class IntervalField(QWidget):
+    """数值 + 单位切换（毫秒 / 秒），对外一律以毫秒汇报。"""
+
+    valueChanged = Signal(float)
+
+    def __init__(self, ms: float = 50, parent=None):
+        super().__init__(parent)
+        self._unit = "ms"
+
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+
+        # 点击间隔最低 0.1ms；宏录制那边的 ms 参数允许 0
+        self.num = NumberBox(max(0.1, float(ms)), "ms", 0.1, 600000, 0.1, 1)
+        self.unit = Segmented(["ms", "秒"], 0)
+        self.unit.setFixedWidth(96)
+
+        h.addWidget(self.num, 1)
+        h.addWidget(self.unit)
+
+        self.num.valueChanged.connect(lambda _v: self.valueChanged.emit(self.ms()))
+        self.unit.changed.connect(self._on_unit)
+
+    def ms(self) -> float:
+        v = self.num.valueFloat()
+        return round(v if self._unit == "ms" else v * 1000, 3)
+
+    def _on_unit(self, idx: int) -> None:
+        new_unit = "ms" if idx == 0 else "s"
+        if new_unit == self._unit:
+            return
+        ms = max(0.1, self.ms())
+        self._unit = new_unit
+        if new_unit == "ms":
+            self.num.configure(0.1, 600000, 0.1, 1, "ms")
+            self.num.setValue(ms)
+        else:
+            self.num.configure(0.0001, 600, 0.0001, 4, "s")
+            self.num.setValue(ms / 1000.0)
+        self.valueChanged.emit(self.ms())
+
+
+class CoordRow(QFrame):
+    """坐标预设的一行；套用中的预设会高亮，按钮可再次点击取消套用。"""
+
+    apply_clicked = Signal(object)
+    cancel_clicked = Signal(object)
+    delete_clicked = Signal(object)
+
+    def __init__(self, preset, parent=None):
+        super().__init__(parent)
+        self._preset = preset
+        self._active = False
+        self.setObjectName("CoordRow")
+        self.setFixedHeight(38)
+
+        h = QHBoxLayout(self)
+        h.setContentsMargins(10, 0, 6, 0)
+        h.setSpacing(8)
+
+        self.name = QLabel(preset.name)
+        self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:12px;")
+
+        self.coord = QLabel(f"{preset.x}, {preset.y}")
+        self.coord.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
+        )
+        self.coord.setFixedWidth(86)
+        self.coord.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        self.apply_btn = QPushButton("套用")
+        self.apply_btn.setCursor(Qt.PointingHandCursor)
+        # 两种状态同宽，避免套用/取消切换时整行控件跳动
+        self.apply_btn.setFixedSize(62, 24)
+        self.apply_btn.setToolTip(i18n.t("用这个坐标作为点击位置"))
+        self.apply_btn.clicked.connect(self._on_apply_clicked)
+
+        del_btn = QPushButton("×")
+        del_btn.setCursor(Qt.PointingHandCursor)
+        del_btn.setFixedSize(22, 22)
+        del_btn.setToolTip(i18n.t("删除这个预设"))
+        del_btn.setStyleSheet(
+            f"QPushButton{{background:transparent; border:none; color:{theme.TEXT3};"
+            "font-size:14px;}"
+            f"QPushButton:hover{{color:{theme.DANGER};}}"
+        )
+        del_btn.clicked.connect(lambda: self.delete_clicked.emit(self._preset))
+
+        h.addWidget(self.name, 1)
+        h.addWidget(self.coord)
+        h.addWidget(self.apply_btn)
+        h.addWidget(del_btn)
+        self._restyle()
+
+    def _on_apply_clicked(self) -> None:
+        # 生效中的那一行，按钮变成「取消」；同一个按钮承担套用 / 取消两个动作
+        (self.cancel_clicked if self._active else self.apply_clicked).emit(self._preset)
+
+    def set_active(self, active: bool) -> None:
+        """标出正在生效的坐标；按钮同时切成可取消的状态。"""
+        if active == self._active:
+            return
+        self._active = active
+        self._restyle()
+
+    def _restyle(self) -> None:
+        if self._active:
+            self.setStyleSheet(
+                f"QFrame#CoordRow{{background:{theme.ACCENT_SOFT}; border:none;"
+                f"border-left:3px solid {theme.ACCENT}; border-radius:7px;}}"
+            )
+            # 12px 下 font-weight:600 会走合成粗体，字形倾斜；这里只用颜色区分
+            self.name.setStyleSheet(f"color:{theme.ACCENT}; font-size:12px;")
+            self.coord.setStyleSheet(
+                f"color:{theme.ACCENT}; font-size:11px; font-family:{theme.MONO};"
+            )
+            self.apply_btn.setText(i18n.t("取消套用"))
+            self.apply_btn.setCursor(Qt.PointingHandCursor)
+            self.apply_btn.setToolTip(i18n.t("取消使用这个坐标，回到跟随鼠标"))
+            self.apply_btn.setStyleSheet(
+                f"QPushButton{{background:transparent; border:1px solid {theme.ACCENT};"
+                f"border-radius:7px; color:{theme.ACCENT}; font-size:12px;}}"
+                f"QPushButton:hover{{background:{theme.ACCENT_SOFT};}}"
+            )
+        else:
+            self.setStyleSheet(
+                "QFrame#CoordRow{background:transparent; border:none; border-radius:7px;}"
+            )
+            self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:12px;")
+            self.coord.setStyleSheet(
+                f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
+            )
+            self.apply_btn.setText(i18n.t("套用"))
+            self.apply_btn.setCursor(Qt.PointingHandCursor)
+            self.apply_btn.setToolTip(i18n.t("用这个坐标作为点击位置"))
+            self.apply_btn.setStyleSheet(
+                f"QPushButton{{background:{theme.ACCENT_SOFT}; border:none; border-radius:7px;"
+                f"color:{theme.ACCENT}; font-size:12px;}}"
+                f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# 页面
+# ---------------------------------------------------------------------------
+class ClickerPage(ResponsivePage):
+    engine_toggled = Signal(bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        # 上次用的参数要留着：统一触发的备份、Alt+回车 恢复都以它为准
+        saved = config.get("clicker", {})
+        self._cfg = saved if isinstance(saved, dict) else {}
+
+        self._trigger = KeyBind.from_dict(self._cfg.get("trigger"), DEFAULT_TRIGGER)
+        self._output = KeyBind.from_dict(self._cfg.get("output"), DEFAULT_OUTPUT)
+        mode = self._cfg.get("mode")
+        self._hold_mode = "hold" if mode in ("hold", "restart", "resume") else "toggle"
+
+        self.engine = ClickerEngine()
+        self.watcher = TriggerWatcher(self._trigger)
+        self.store = PresetStore()
+        self._active_preset = self.store.get(str(self._cfg.get("preset") or ""))
+
+        self._last_click = 0
+        self._last_elapsed = 0.0
+
+        self._make_root()
+        self.set_columns(self._build_engine(), self._build_side(), 104, 100)
+
+        self.engine.started.connect(self._on_engine_started)
+        self.engine.stopped.connect(self._on_engine_stopped)
+        self.engine.tick.connect(self._on_tick)
+        self.engine.failed.connect(self._on_failed)
+
+        self.watcher.trigger_pressed.connect(self._on_trigger_pressed)
+        self.watcher.trigger_released.connect(self._on_trigger_released)
+        self.watcher.estop.connect(self.emergency_stop)
+        self.watcher.start()
+
+        self._refresh_presets()
+        self._refresh_summary()
+        self._wire_autosave()
+
+    # ------------------------------------------------------------------
+    # 配置存取
+    # ------------------------------------------------------------------
+    def _save_config(self) -> None:
+        """每次改动就落盘；字段名保持短，备份文件里也好读。"""
+        config.put("clicker", {
+            "trigger": self._trigger.as_dict(),
+            "output": self._output.as_dict(),
+            "mode": self._hold_mode,
+            "interval_ms": self.interval.ms(),
+            "hold_ms": self.hold.value(),
+            "repeat": self.repeat.value(),
+            "delay_ms": self.delay.value(),
+            "jitter": self.jitter.value(),
+            "rhythm": RHYTHMS[max(0, self.rhythm_seg.index())][0],
+            "pos_mode": "fixed" if self.pos_seg.index() == 1 else "follow",
+            "preset": self._active_preset.pid if self._active_preset else "",
+        })
+
+    def _wire_autosave(self) -> None:
+        """参数区的每个控件都接到保存上，省得每个 handler 里写一遍。"""
+        self.interval.valueChanged.connect(lambda _v: self._save_config())
+        self.rhythm_seg.changed.connect(lambda _i: self._save_config())
+        self.jitter.changed.connect(lambda _v: self._save_config())
+        for box in (self.repeat, self.delay, self.hold):
+            box.valueChanged.connect(lambda _v: self._save_config())
+
+    # ------------------------------------------------------------------
+    # 左栏：节奏参数
+    # ------------------------------------------------------------------
+    def _build_engine(self) -> QWidget:
+        card = Card("点击引擎", "未运行")
+        self.card_left = card
+        body = card.body()
+        body.setSpacing(0)
+
+        hero = QWidget()
+        hh = QHBoxLayout(hero)
+        hh.setContentsMargins(0, 6, 0, 12)
+        hh.setSpacing(22)
+
+        self.power = PowerButton()
+        self.power.clicked.connect(self.toggle)
+
+        info = QVBoxLayout()
+        info.setContentsMargins(0, 0, 0, 0)
+        info.setSpacing(0)
+
+        self.state_label = QLabel("已就绪")
+        self.state_label.setStyleSheet(
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:30px;"
+        )
+        self.hint_label = QLabel("")
+        self.hint_label.setTextFormat(Qt.RichText)
+        self.hint_label.setStyleSheet(f"font-size:12px; color:{theme.TEXT3};")
+        # 摘要文字会随选项变长，不能让它把卡片最小宽度撑大，
+        # 否则每次切换节奏都会把两栏的分割线推来推去
+        self.hint_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.hint_label.setMinimumWidth(0)
+
+        stats = QHBoxLayout()
+        stats.setContentsMargins(0, 12, 0, 0)
+        stats.setSpacing(24)
+        self.st_clicks = Stat("0", "已点击")
+        self.st_rate = Stat("—", "实际频率")
+        self.st_time = Stat("0.0s", "运行时长", theme.TEXT2)
+        for s in (self.st_clicks, self.st_rate, self.st_time):
+            stats.addWidget(s)
+        stats.addStretch(1)
+
+        info.addWidget(self.state_label)
+        info.addWidget(self.hint_label)
+        info.addLayout(stats)
+
+        hh.addWidget(self.power)
+        hh.addLayout(info, 1)
+        body.addWidget(hero)
+        body.addWidget(hline())
+
+        self.interval = IntervalField(_num(self._cfg, "interval_ms", 50, 1, 600000))
+        body.addWidget(ruled(form_row("点击间隔", self.interval)))
+
+        self._quick_value = str(self.interval.ms())
+        self.quick = ChipRow(["10", "50", "100", "200"], self._quick_value)
+        self.quick.changed.connect(self._on_quick_interval)
+        self.interval.valueChanged.connect(self._sync_quick)
+        body.addWidget(ruled(form_row("快捷间隔", self.quick)))
+
+        self.pos_seg = Segmented(["跟随鼠标", "固定坐标"],
+                                 1 if self._cfg.get("pos_mode") == "fixed" else 0)
+        self.pos_seg._group.button(0).setToolTip(i18n.t("点击位置跟随当前鼠标指针"))
+        self.pos_seg._group.button(1).setToolTip(i18n.t("固定在下方套用的坐标上点击，需先选一个预设"))
+        self.pos_seg.changed.connect(self._on_pos_mode)
+        body.addWidget(ruled(form_row("点击位置", self.pos_seg)))
+
+        rhythm_keys = [k for k, _label in RHYTHMS]
+        rhythm = self._cfg.get("rhythm")
+        self.rhythm_seg = Segmented(
+            [label for _k, label in RHYTHMS],
+            rhythm_keys.index(rhythm) if rhythm in rhythm_keys else 0,
+        )
+        self.rhythm_seg.changed.connect(lambda _i: self._refresh_summary())
+        body.addWidget(ruled(form_row("节奏曲线", self.rhythm_seg)))
+
+        self.jitter = SliderRow(0, 30, _num(self._cfg, "jitter", 15, 0, 30), suffix="%")
+        self.jitter.changed.connect(lambda _v: self._refresh_summary())
+        body.addWidget(ruled(form_row("抖动幅度", self.jitter)))
+
+        self.repeat = NumberBox(_num(self._cfg, "repeat", 0, 0, 999999), "次",
+                                minimum=0, maximum=999999, step=1)
+        body.addWidget(ruled(form_row("点击次数", self.repeat, hint="0次即为无限循环")))
+
+        self.delay = NumberBox(_num(self._cfg, "delay_ms", 300, 0, 60000), "ms",
+                               minimum=0, maximum=60000, step=100)
+        body.addWidget(form_row("启动延迟", self.delay, hint="留出挪开手的时间"))
+
+        body.addSpacing(6)
+        body.addWidget(self._build_tips(), 1)
+        body.addSpacing(6)
+        body.addWidget(hline())
+        body.addWidget(self._build_actions())
+        return card
+
+    def _build_tips(self) -> QWidget:
+        panel = Block("使用提示")
+        panel.setMaximumHeight(86)
+        v = panel.body()
+        v.setSpacing(6)
+        # 只留两条最容易被忽略的：侧键也能绑、Esc 随时能停
+        for text in (
+            "点「绑定」后按任意键或鼠标侧键，侧键同样能绑",
+            "Esc 是全局急停，任何时候都能立刻停下",
+        ):
+            t = QLabel(f'<span style="color:{theme.TEXT3};">·</span>&nbsp;&nbsp;{text}')
+            t.setTextFormat(Qt.RichText)
+            t.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+            t.setWordWrap(True)
+            v.addWidget(t)
+        v.addStretch(1)
+        return panel
+
+    def _on_quick_interval(self, text: str) -> None:
+        if self.interval.num.valueFloat() != float(text):
+            self.interval.num.setValue(float(text))
+
+    def _sync_quick(self, ms: float) -> None:
+        for b in self.quick._group.buttons():
+            b.setChecked(abs(float(b.text()) - float(ms)) < 0.0001)
+
+    def _build_actions(self) -> QWidget:
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 10, 0, 0)
+        h.setSpacing(8)
+
+        self.btn_start = QPushButton("开始连点")
+        self.btn_start.setProperty("variant", "primary")
+        self.btn_start.setCursor(Qt.PointingHandCursor)
+        self.btn_start.setFixedHeight(40)
+        self.btn_start.clicked.connect(self.start)
+
+        self.btn_stop = QPushButton("停止")
+        self.btn_stop.setProperty("variant", "danger")
+        self.btn_stop.setCursor(Qt.PointingHandCursor)
+        self.btn_stop.setFixedHeight(40)
+        self.btn_stop.clicked.connect(self.stop)
+
+        h.addWidget(self.btn_start, 2)
+        h.addWidget(self.btn_stop, 1)
+        return box
+
+    # ------------------------------------------------------------------
+    # 右栏：触发 / 输出 / 预设
+    # ------------------------------------------------------------------
+    def _build_side(self) -> QWidget:
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(14)
+
+        trig = Card("触发与输出", "键盘与鼠标按键都能绑")
+        tb = trig.body()
+        tb.setSpacing(0)
+
+        self.trigger_field = BindField(self._trigger, "绑定触发键", "按下这个键开始连点")
+        self.trigger_field.bind_changed.connect(self._on_trigger_bind)
+        self.trigger_field.capture_started.connect(lambda: self.watcher.set_enabled(False))
+        self.trigger_field.capture_finished.connect(self._resume_watcher)
+        tb.addWidget(ruled(form_row("触发键位", self.trigger_field)))
+
+        self.mode_seg = Segmented(["按一下切换", "按住才连点"],
+                                  0 if self._hold_mode == "toggle" else 1)
+        self.mode_seg.changed.connect(self._on_mode)
+        tb.addWidget(ruled(form_row("触发方式", self.mode_seg)))
+
+        self.output_field = BindField(self._output, "绑定输出键", "按下要被连点的那个键")
+        self.output_field.bind_changed.connect(self._on_output_bind)
+        self.output_field.capture_started.connect(lambda: self.watcher.set_enabled(False))
+        self.output_field.capture_finished.connect(self._resume_watcher)
+        tb.addWidget(ruled(form_row("输出键位", self.output_field)))
+
+        self.hold = NumberBox(_num(self._cfg, "hold_ms", 0, 0, 2000), "ms",
+                              minimum=0, maximum=2000, step=10)
+        tb.addWidget(form_row("按住时长", self.hold, hint="0 = 瞬按"))
+
+        presets = Card("坐标预设", "固定坐标模式使用")
+        self.presets_card = presets
+        pb = presets.body()
+        pb.setSpacing(8)
+
+        self.preset_scroll = QScrollArea()
+        self.preset_scroll.setWidgetResizable(True)
+        self.preset_scroll.setFrameShape(QFrame.NoFrame)
+        self.preset_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.preset_scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+
+        holder = QWidget()
+        holder.setAttribute(Qt.WA_StyledBackground, False)
+        self.preset_list = QVBoxLayout(holder)
+        self.preset_list.setContentsMargins(0, 0, 0, 0)
+        self.preset_list.setSpacing(2)
+        self.preset_list.addStretch(1)
+        self.preset_scroll.setWidget(holder)
+        pb.addWidget(self.preset_scroll, 1)
+
+        self.btn_pick = QPushButton("＋ 屏幕取点")
+        self.btn_pick.setProperty("variant", "ghost")
+        self.btn_pick.setCursor(Qt.PointingHandCursor)
+        self.btn_pick.setFixedHeight(36)
+        self.btn_pick.setToolTip(i18n.t("在屏幕上点一个位置，保存为新的坐标预设"))
+        self.btn_pick.clicked.connect(self.pick_point)
+        pb.addWidget(self.btn_pick)
+
+        v.addWidget(trig)
+        v.addWidget(presets, 1)
+        return box
+
+    # ------------------------------------------------------------------
+    # 预设
+    # ------------------------------------------------------------------
+    def _set_presets_sub(self, text: str, tone: str = "normal") -> None:
+        """卡片副标题按状态着色：普通说明 / 生效中 / 待处理警示。"""
+        colors = {"normal": theme.TEXT3, "active": theme.ACCENT, "warn": theme.WARN}
+        self.presets_card.set_sub(text)
+        if self.presets_card.sub_label is not None:
+            self.presets_card.sub_label.setStyleSheet(
+                f"color:{colors[tone]}; font-size:11px;"
+            )
+
+    def _refresh_presets(self) -> None:
+        while self.preset_list.count() > 1:
+            item = self.preset_list.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+
+        fixed = self.pos_seg.index() == 1
+        active_pid = (self._active_preset.pid
+                      if fixed and self._active_preset is not None else None)
+        for preset in self.store.items:
+            row = CoordRow(preset)
+            row.set_active(preset.pid == active_pid)
+            row.apply_clicked.connect(self._apply_preset)
+            row.cancel_clicked.connect(self._cancel_preset)
+            row.delete_clicked.connect(self._delete_preset)
+            self.preset_list.insertWidget(self.preset_list.count() - 1, row)
+
+        if not self.store.items:
+            box = QWidget()
+            ev = QVBoxLayout(box)
+            ev.setContentsMargins(0, 0, 0, 0)
+            ev.setSpacing(7)
+            ev.addStretch(1)
+            ico = QLabel("📍")
+            ico.setAlignment(Qt.AlignHCenter)
+            ico.setStyleSheet(
+                'font-family:"Segoe UI Emoji"; font-size:24px; background:transparent;'
+            )
+            title = QLabel("还没有预设")
+            title.setAlignment(Qt.AlignHCenter)
+            title.setStyleSheet(f"color:{theme.TEXT2}; font-size:12px;")
+            desc = QLabel("点下面的「屏幕取点」，去屏幕上点一个位置")
+            desc.setAlignment(Qt.AlignHCenter)
+            desc.setWordWrap(True)
+            desc.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+            ev.addWidget(ico)
+            ev.addWidget(title)
+            ev.addWidget(desc)
+            ev.addStretch(1)
+            self.preset_list.insertWidget(0, box, 1)
+
+        if fixed and self._active_preset is not None:
+            self._set_presets_sub(
+                f"● 已锁定 {self._active_preset.name}（{self._active_preset.x}, {self._active_preset.y}）",
+                "active",
+            )
+        elif fixed:
+            self._set_presets_sub("⚠ 当前未选坐标，点击「套用」或「屏幕取点」", "warn")
+        else:
+            self._set_presets_sub("切到「固定坐标」后可套用", "normal")
+
+    def _apply_preset(self, preset) -> None:
+        self._active_preset = preset
+        self.pos_seg.setIndex(1)
+        self._refresh_presets()
+        self._refresh_summary()
+        self._save_config()
+
+    def _cancel_preset(self, preset) -> None:
+        """取消套用，回到跟随鼠标；预设本身保留，随时可以再套用。"""
+        if self._active_preset is None or self._active_preset.pid != preset.pid:
+            return
+        self._active_preset = None
+        self.pos_seg.setIndex(0)
+        self._refresh_presets()
+        self._refresh_summary()
+        self._save_config()
+
+    def _delete_preset(self, preset) -> None:
+        self.store.remove(preset.pid)
+        if self._active_preset is not None and self._active_preset.pid == preset.pid:
+            self._active_preset = None
+        self._refresh_presets()
+        self._refresh_summary()
+        self._save_config()
+
+    def pick_point(self) -> None:
+        """隐藏主窗口 → 全屏取点 → 命名 → 存为预设。"""
+        window = self.window()
+        was_visible = window.isVisible()
+        if was_visible:
+            window.hide()
+
+        picker = ScreenPicker()
+        captured = {}
+
+        def on_pick(x, y):
+            captured["xy"] = (x, y)
+
+        picker.picked.connect(on_pick)
+        picker.exec()
+
+        if "xy" not in captured:
+            if was_visible:
+                window.show()
+            return
+
+        x, y = captured["xy"]
+        dlg = NameCoordDialog(window, x, y, self.store.default_name())
+        ok = dlg.exec() == QDialog.Accepted
+        if was_visible:
+            window.show()
+            window.raise_()
+            window.activateWindow()
+
+        if ok:
+            preset = self.store.add(dlg.name, x, y)
+            self._active_preset = preset
+            self.pos_seg.setIndex(1)
+            self._refresh_presets()
+            self._refresh_summary()
+            self._save_config()
+
+    # ------------------------------------------------------------------
+    # 状态同步
+    # ------------------------------------------------------------------
+    def _on_pos_mode(self, idx: int) -> None:
+        self._refresh_presets()
+        self._refresh_summary()
+        self._save_config()
+
+    def _on_mode(self, idx: int) -> None:
+        self._hold_mode = "toggle" if idx == 0 else "hold"
+        self._save_config()
+
+    def _on_trigger_bind(self, bind: KeyBind) -> None:
+        # 同一个键被两套监听同时处理，就会"开了立刻关"；统一在这里拦。
+        err = hotkeys.conflicts(bind, "连点器触发键")
+        note = hotkeys.warning(bind, "连点器触发键")
+        if err:
+            self.trigger_field.set_bind(self._trigger)
+            self._note(err, error=True)
+            return
+        if note:
+            self._note(note, error=True)
+        self._trigger = bind
+        self.watcher.set_bind(bind)
+        self._refresh_summary()
+        self._save_config()
+
+    def _on_output_bind(self, bind: KeyBind) -> None:
+        prev = self._output
+        # 只在统一触发真的接管连点器时才拦：单纯用连点器点左键是正常需求，
+        # 不该每次改输出都弹一次警告
+        risky = (unified.enabled() and unified.includes("clicker")
+                 and unified.is_left(bind))
+        self._output = bind
+        if risky and not left_output_guard(self.window(), output=bind):
+            # 用户点了取消：输出键退回原样，配置不动
+            self._output = prev
+            self.output_field.set_bind(prev)
+            self._refresh_summary()
+            self._note(f"已取消，输出键保持 {prev.label}", error=True)
+            return
+        self._refresh_summary()
+        self._save_config()
+        if not risky:
+            # 风险解除了就把确认记录清掉：下次再绑左键要重新提醒
+            unified.put("ack", "")
+
+    def _note(self, text: str, error: bool = False) -> None:
+        """摘要行临时换成一句提示；下一次改参数时会被正常摘要盖回去。"""
+        text = i18n.t(text)
+        color = theme.DANGER if error else theme.ACCENT
+        self.hint_label.setText(f'<span style="color:{color};">{text}</span>')
+
+    def _resume_watcher(self) -> None:
+        self.watcher.set_enabled(True)
+
+    def _refresh_summary(self) -> None:
+        if not hasattr(self, "rhythm_seg"):
+            return
+        rhythm = i18n.t(RHYTHMS[self.rhythm_seg.index()][1])
+        pos = i18n.t("固定坐标") if self.pos_seg.index() == 1 else i18n.t("跟随鼠标")
+        if self.pos_seg.index() == 1 and self._active_preset is not None:
+            pos = f"{self._active_preset.name}"
+        self.hint_label.setText(i18n.t(
+            f'<span style="color:{theme.TEXT};">{self._trigger.label}</span> 触发 · '
+            f'输出 {self._output.label} · '
+            f"<span style='color:{theme.TEXT3}'>{self.interval.ms()}ms · {rhythm} · {pos}</span>"
+        ))
+
+    def _build_config(self) -> ClickConfig:
+        fixed = None
+        if self.pos_seg.index() == 1 and self._active_preset is not None:
+            fixed = (self._active_preset.x, self._active_preset.y)
+        return ClickConfig(
+            interval_ms=self.interval.ms(),
+            output=self._output,
+            hold_ms=self.hold.value(),
+            repeat=self.repeat.value(),
+            delay_ms=self.delay.value(),
+            jitter=self.jitter.value(),
+            rhythm=RHYTHMS[self.rhythm_seg.index()][0],
+            fixed_pos=fixed,
+        )
+
+    # ------------------------------------------------------------------
+    # 启停
+    # ------------------------------------------------------------------
+    def start(self) -> None:
+        if self.engine.is_running():
+            return
+        if not power.on():
+            self._note(power.blocked_reason(), error=True)
+            return
+        if self.pos_seg.index() == 1 and self._active_preset is None:
+            self._set_presets_sub("⚠ 固定坐标还没选坐标，先取点或套用一个", "warn")
+            return
+
+        self._last_click = 0
+        self._last_elapsed = 0.0
+        same = (self._trigger == self._output)
+        if same and self._hold_mode == "hold":
+            # 按住模式下引擎自己按下的输出键会被监听器当成"用户还按着"，
+            # 松开时又会被当成"用户松手"——同一个键根本无法区分，直接拒绝。
+            self._note("按住模式下触发键不能和输出键相同，换成切换模式或改一个键位", error=True)
+            return
+        # 输出键和触发键相同时，运行期间屏蔽触发，否则会自己触发自己
+        self.watcher.set_trigger_enabled(not same)
+        if same:
+            self._note("触发键与输出键相同，运行期间触发键已临时屏蔽；按 Esc 或「停止」结束")
+
+        self.engine.start(self._build_config())
+
+    def stop(self) -> None:
+        self.engine.stop()
+
+    def is_running(self) -> bool:
+        """给统一触发 / 主窗看状态用。"""
+        return self.engine.is_running()
+
+    def is_paused(self) -> bool:
+        return False
+
+    def soft_start(self) -> None:
+        self.start()
+
+    def soft_stop(self, resume: bool = False) -> None:
+        self.stop()
+
+    def toggle(self) -> None:
+        if self.engine.is_running():
+            self.stop()
+        else:
+            self.start()
+
+    def emergency_stop(self) -> None:
+        was_running = self.engine.is_running()
+        self.engine.stop()
+        self.watcher.set_trigger_enabled(True)
+        self.watcher.set_enabled(True)
+        if was_running:
+            # 空闲时按 Esc 不该把「已就绪」改成「已停止」
+            self._set_state("已停止", False)
+            self.card_left.set_sub(i18n.t("已停止"))
+
+    def shutdown(self) -> None:
+        """重建界面前必须摘掉全局监听，否则会留下野线程。"""
+        try:
+            self.engine.stop()
+        except Exception:
+            pass
+        try:
+            self.watcher.stop()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # 引擎回调
+    # ------------------------------------------------------------------
+    def _set_state(self, text: str, running: bool) -> None:
+        # 状态文案是运行时反复重设的，控件树兜底翻译赶不上，必须当场翻。
+        self.state_label.setText(i18n.t(text))
+        self.state_label.setStyleSheet(
+            f"color:{theme.ACCENT if running else theme.TEXT};"
+            f"font-family:{theme.DISPLAY}; font-size:30px;"
+        )
+        self.power.set_on(running)
+        self.card_left.set_sub(i18n.t("运行中" if running else "未运行"))
+
+    def _on_engine_started(self) -> None:
+        self._set_state("连点中…", True)
+        self.btn_start.setEnabled(False)
+        self.engine_toggled.emit(True)
+
+    def _on_engine_stopped(self) -> None:
+        self._set_state("已就绪", False)
+        self.btn_start.setEnabled(True)
+        self.watcher.set_trigger_enabled(True)
+        self.engine_toggled.emit(False)
+
+    def _on_tick(self, clicks: int, elapsed: float) -> None:
+        self._last_click, self._last_elapsed = clicks, elapsed
+        self.st_clicks.set_value(str(clicks))
+        self.st_rate.set_value(f"{clicks / elapsed:.0f}/s" if elapsed > 0.2 else "—")
+        self.st_time.set_value(f"{elapsed:.1f}s")
+
+    def _on_failed(self, message: str) -> None:
+        self.hint_label.setText(
+            f'<span style="color:{theme.DANGER};">{i18n.t(message)}</span>'
+        )
+
+    # ------------------------------------------------------------------
+    # 触发
+    # ------------------------------------------------------------------
+    def _on_trigger_pressed(self) -> None:
+        if self._hold_mode == "toggle":
+            self.toggle()
+        else:
+            if not self.engine.is_running():
+                self.start()
+
+    def _on_trigger_released(self) -> None:
+        if self._hold_mode == "hold" and self.engine.is_running():
+            self.stop()
