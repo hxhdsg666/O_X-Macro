@@ -3,10 +3,14 @@
 ;   ISCC.exe /DAppBuildDir=<onedir目录> /DAppOutputDir=<输出目录> O_X_Macro.iss
 
 #define MyAppName "O_X Macro"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "O_X"
 #define MyAppURL "https://github.com/hxhdsg666/O_X-Macro"
 #define MyAppExeName "O_X Macro.exe"
+; 安装向导品牌图（由 packaging/build.py 从本机头像生成）
+#ifndef AppAssetsDir
+  #define AppAssetsDir "..\app\assets\brand"
+#endif
 
 #ifndef AppBuildDir
   #define AppBuildDir "output\O_X Macro"
@@ -35,6 +39,10 @@ OutputBaseFilename=O_X_Macro_Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; 品牌外观：左侧大图 + 左上角小图标（用户孩子头像）
+WizardImageFile={#AppAssetsDir}\wizard.bmp
+WizardSmallImageFile={#AppAssetsDir}\wizard_small.bmp
+SetupIconFile={#AppAssetsDir}\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
 ArchitecturesAllowed=x64 arm64
@@ -47,6 +55,7 @@ Name: "chinesesimplified"; MessagesFile: "lang\ChineseSimplified.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "githublink"; Description: "Open GitHub project page"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 Source: "{#AppBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -56,6 +65,7 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: quicklaunchicon
+Name: "{group}\GitHub · Source Code"; Filename: "{#MyAppURL}"; Tasks: githublink
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
@@ -63,3 +73,33 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Messages]
 english.BeveledLabel=Open Source
 chinesesimplified.BeveledLabel=开源软件
+
+[Code]
+{ 把安装向导选的语言写成标记，应用首次启动时据此设置界面语言。
+  {LANGUAGE} 是本安装包当前语言的内部名（english / chinesesimplified）。
+  只在应用配置里没有 language 键时才生效，不覆盖用户已有选择。 }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  LangFile: String;
+  LangName: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    LangFile := AddBackslash(ExpandConstant('{app}')) + 'install_lang.txt';
+    LangName := ExpandConstant('{LANGUAGE}');
+    SaveStringToFile(LangFile, LangName, False);
+  end;
+end;
+
+{ 卸载前后：提示用户数据保留、清理语言标记 }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  LangFile: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    LangFile := AddBackslash(ExpandConstant('{app}')) + 'install_lang.txt';
+    if FileExists(LangFile) then
+      DeleteFile(LangFile);
+  end;
+end;

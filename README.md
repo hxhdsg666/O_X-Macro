@@ -35,6 +35,18 @@ Download the installer for your system from [Releases](https://github.com/hxhdsg
 Run the installer and follow the wizard. Uninstall via **Settings → Apps** or the Start Menu entry.
 User data lives outside the install directory — uninstalling never deletes your macros or settings.
 
+#### Antivirus false positives
+
+Some antivirus engines (including Windows Defender) may flag the installer or `O_X Macro.exe`.
+This is a **false positive common to all PyInstaller-packaged Python apps**: the executable is a
+self-extracting bundle that unpacks `.dll`/`.pyd` files at runtime, which resembles packer behavior.
+The source code is fully open in this repository — you can audit it or run from source (Option 2).
+
+If your AV blocks it: choose **Allow on device** in Windows Security → Protection history, or add the
+install folder (`%LOCALAPPDATA%\Programs\O_X Macro`) to the exclusion list. The app makes no network
+connections, writes only to that folder and `%APPDATA%\O_X_Macro`, and contains no installer payload
+beyond its own Python runtime.
+
 ### Option 2: Run from source
 
 Requires Windows 10/11 and Python 3.11+. A normal user account is enough — no administrator privileges needed.

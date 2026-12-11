@@ -7,8 +7,35 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import sys
+from pathlib import Path
 
 from . import config
+
+# 安装向导选的语言由 Inno Setup 写进 exe 同目录的 install_lang.txt。
+# 仅当用户从未在设置里选过语言（config 没有 language 键）时才采用，
+# 这样「安装选中文→进去中文」，又不会覆盖老用户已有的语言选择。
+_INSTALL_LANG_FILE = "install_lang.txt"
+
+
+def _installer_language() -> str | None:
+    """读安装向导语言标记；读不到返回 None。"""
+    try:
+        if getattr(sys, "frozen", False):
+            exe_dir = Path(sys.executable).resolve().parent
+        else:
+            exe_dir = Path(__file__).resolve().parent.parent
+        f = exe_dir / _INSTALL_LANG_FILE
+        if not f.exists():
+            return None
+        raw = f.read_text("utf-8-sig", errors="ignore").strip().lower()
+        if "chinese" in raw or raw == "zh" or raw.startswith("zh"):
+            return ZH
+        if "english" in raw or raw == "en":
+            return EN
+    except Exception:
+        pass
+    return None
 
 ZH = "zh"
 EN = "en"
@@ -1054,7 +1081,12 @@ _LANG: str | None = None
 def language() -> str:
     global _LANG
     if _LANG is None:
-        _LANG = "en" if str(config.get("language", "zh")) == "en" else "zh"
+        # 关键：用 None 当默认值区分「用户从没选过」和「用户选了中文」。
+        # 只有从没选过时，才让安装向导的语言决定界面语言。
+        saved = config.get("language", None)
+        if saved is None:
+            saved = _installer_language() or ZH
+        _LANG = EN if str(saved) == EN else ZH
     return _LANG
 
 

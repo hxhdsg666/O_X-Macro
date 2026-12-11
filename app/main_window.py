@@ -87,6 +87,7 @@ class MainWindow(QWidget):
         self._new_fade_effect: QGraphicsOpacityEffect | None = None
         self._new_fade_anim: QPropertyAnimation | None = None
         self._theme_switching = False
+        self._theme_accent_only = False   # 分帧重建时「仅改强调色、不切主题」
         # 真正退出的意图标记：托盘「退出」会先置 True 再 close()。
         # 否则 closeEvent 会把每一次关闭都当成「收进托盘」，进程永远退不掉。
         self._quitting = False
@@ -756,6 +757,8 @@ class MainWindow(QWidget):
             return
         self._theme_switching = True
         try:
+            # 换主题是完整重建，不能残留上一次「仅改色」的标志
+            self._theme_accent_only = False
             # 1) 记下起点页与目标主题
             self._theme_switching_to = key
             self._theme_index = self.stack.currentIndex() if hasattr(self, "stack") else 0
@@ -770,16 +773,32 @@ class MainWindow(QWidget):
             raise
 
     def apply_accent(self, color: str) -> None:
-        """调色盘改主色：只换强调色一族，不必重建整个界面。"""
+        """调色盘改主色。
+
+        之前直接 self.setStyleSheet() + self.rebuild() 同步重建：
+        实测 490ms 全堵在 GUI 线程，而且重建先把 stack 换成占位 QWidget、
+        页面要等下一帧才异步建好——那一瞬间整块内容区是空白的（壁纸透出），
+        看起来就像「界面没了」。现在复用主题切换那套「抓旧画面盖住 + 分帧
+        重建 + 交叉淡入」的流程：全程看到定格的旧画面，无空白、无卡顿感。
+        """
         color = str(color or "").strip()
         config.put("accent", color)
         theme.set_custom_accent(color)
-        self.setStyleSheet(theme.qss())
-        settings = getattr(self, "page_settings", None)
-        if settings is not None and hasattr(settings, "_sync_accent_dots"):
-            settings._sync_accent_dots()
-        # 页内控件的内联配色是构造时读 theme 的，重建一次让主色全覆盖
-        self.rebuild()
+        if getattr(self, "_theme_switching", False):
+            # 上一轮重建还没结束：只更新全局量，等它那一帧读到的就是新色
+            return
+        self._theme_switching = True
+        try:
+            # accent_only=True：分帧流程里不切主题，只换强调色
+            self._theme_accent_only = True
+            self._theme_switching_to = theme.CURRENT_KEY
+            self._theme_index = self.stack.currentIndex() if hasattr(self, "stack") else 0
+            self._theme_step = 0
+            QTimer.singleShot(0, self._theme_first_frame)
+        except Exception:
+            self._theme_switching = False
+            self._theme_accent_only = False
+            raise
 
     def _theme_first_frame(self) -> None:
         """第一帧：抓旧画面并盖住。抓图单独占一帧，避免这一帧过长。"""
@@ -814,8 +833,13 @@ class MainWindow(QWidget):
                     self._outer.removeWidget(old)
                     old.setParent(None)
                     old.deleteLater()
-                theme.set_theme(str(self._theme_switching_to))
-                config.put("theme", str(self._theme_switching_to))
+                if getattr(self, "_theme_accent_only", False):
+                    # 仅改强调色：re-publish 当前主题，让 set_custom_accent
+                    # 覆盖到最新的 ACCENT 一族；不要改 theme 配置
+                    theme.set_theme(str(self._theme_switching_to))
+                else:
+                    theme.set_theme(str(self._theme_switching_to))
+                    config.put("theme", str(self._theme_switching_to))
                 self.setStyleSheet(theme.qss())
             elif step == 1:
                 self._build_shell()
@@ -830,6 +854,7 @@ class MainWindow(QWidget):
                 self._apply_wallpaper()   # Root 被重建，重新套壁纸背景
                 self._start_fade()
                 self._theme_switching = False
+                self._theme_accent_only = False
                 return
 
             QTimer.singleShot(0, self._theme_next_frame)
@@ -857,6 +882,10 @@ class MainWindow(QWidget):
         self.stack = QStackedWidget()
         for _ in range(len(PAGES)):
             self.stack.addWidget(QWidget())
+        # 新 stack 全是占位页：必须清空指纹，否则分帧重建时 _build_page
+        # 会因为「index 已在 _built_pages」全部跳过，页面永远是空白占位。
+        self._built_pages = set()
+        self._building = set()
         main.addWidget(self.stack, 1)
         main.addWidget(self._build_statusbar())
         row.addLayout(main, 1)

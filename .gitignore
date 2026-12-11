@@ -29,7 +29,12 @@ id_rsa*
 
 # ---- 打包中间产物 ----
 packaging/output/
+packaging/output_old_*/
 packaging/_build/
+# 安装向导图/图标由 build.py 从 logo.jpg 现场生成，不入库
+app/assets/brand/app.ico
+app/assets/brand/wizard.bmp
+app/assets/brand/wizard_small.bmp
 *.spec.bak
 *.log
 .DS_Store
