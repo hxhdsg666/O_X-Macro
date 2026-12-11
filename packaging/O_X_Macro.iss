@@ -75,9 +75,9 @@ english.BeveledLabel=Open Source
 chinesesimplified.BeveledLabel=开源软件
 
 [Code]
-{ 把安装向导选的语言写成标记，应用首次启动时据此设置界面语言。
-  {LANGUAGE} 是本安装包当前语言的内部名（english / chinesesimplified）。
-  只在应用配置里没有 language 键时才生效，不覆盖用户已有选择。 }
+{ Write the wizard-selected language into a marker file, so the app can
+  pick it up on first run. ExpandConstant reads the language ID below.
+  This only applies when the user has never chosen a language before. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   LangFile: String;
