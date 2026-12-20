@@ -9,6 +9,13 @@ A Windows desktop automation tool: record mouse/keyboard actions and replay them
 
 ---
 
+## Interface
+
+Top-gallery navigation · warm paper surface · serif display + bundled Noto Sans SC · 9 palettes · an editorial startup page with a blade-reveal transition
+
+![Clicker · Daylight](docs/screenshots/clicker-light.png)
+![Settings · Muyun](docs/screenshots/settings-dark.png)
+
 ## Features
 
 - **Auto-clicker** — left/right/middle button, adjustable intervals, follow-cursor or fixed coordinate presets, pause/resume while running
@@ -17,7 +24,7 @@ A Windows desktop automation tool: record mouse/keyboard actions and replay them
 - **Script library** — search, sort, rename, per-script hotkeys, duplicate, import/export, and a three-state button (Play / Pause / Resume)
 - **AI macro generation** — connect any Anthropic/Gemini-compatible API endpoint and describe the action in plain language (API keys stay on your machine)
 - **Global hotkeys** — F8 record, F9 play, Esc emergency stop; all customizable. One unified trigger controls both macros and the clicker.
-- **UI** — English/Chinese switching, multiple themes, wallpaper layer, system tray (the ✕ button minimizes to tray)
+- **UI** — top-gallery navigation (Clicker / Macro Recorder / Script Library / AI Macro / Settings), warm-paper surfaces with 9 palettes, Noto Serif SC display + Noto Sans SC body, custom accent, editorial startup page with blade-reveal motion, responsive layouts down to 780px, English/Chinese switch, wallpaper layer, system tray (the ✕ button minimizes to tray)
 
 ---
 
@@ -32,7 +39,14 @@ Download the installer for your system from [Releases](https://github.com/hxhdsg
 | `O_X_Macro_Setup_x64.exe` | Windows 10/11 · 64-bit |
 | `O_X_Macro_Setup_arm64.exe` | Windows 11 · ARM64 (when available) |
 
-Run the installer and follow the wizard. Uninstall via **Settings → Apps** or the Start Menu entry.
+The wizard uses a custom branded layout (Chinese / English follow your system language) and installs
+per-user without an admin prompt:
+
+- **Install folder** — defaults to `%LOCALAPPDATA%\Programs\O_X Macro`, changeable in the wizard
+- **Shortcuts** — Start Menu always; the desktop shortcut is an optional task under "Shortcuts & startup"
+- **Start with Windows** — enabled by default and stored in the per-user Run key; toggle it later in the app under **Settings → Run → Start with Windows**
+- On the last page you can launch the app or open the project page. Uninstall via **Settings → Apps** or the Start Menu entry; uninstalling also removes the startup entry
+
 User data lives outside the install directory — uninstalling never deletes your macros or settings.
 
 #### Antivirus false positives

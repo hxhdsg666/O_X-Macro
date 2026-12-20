@@ -57,4 +57,37 @@ def after(delay_ms: int, fn: Callable[[], object],
     QTimer.singleShot(delay_ms, _run)
 
 
-__all__ = ["after", "is_dead_error"]
+class Throttle:
+    """按 key 合并高频延迟调用：间隔内只保留最后一次。
+
+    典型场景是流式输出：每来一个分片都要「60ms 后刷新一次」，
+    直接 qtguard.after 会排出几十个定时器、每个都重渲染整段富文本。
+    """
+
+    def __init__(self, delay_ms: int, fn: Callable[[], object],
+                 obj: QObject | None = None) -> None:
+        self._delay = max(0, int(delay_ms))
+        self._fn = fn
+        self._obj = obj
+        self._pending = False
+        self._armed_at = 0.0
+
+    def trigger(self) -> None:
+        import time as _time
+        now = _time.monotonic()
+        if self._pending and (now - self._armed_at) * 1000.0 < self._delay:
+            return
+        self._pending = True
+        self._armed_at = now
+
+        def _fire() -> None:
+            self._pending = False
+            self._fn()
+
+        after(self._delay, _fire, self._obj)
+
+    def cancel(self) -> None:
+        self._pending = False
+
+
+__all__ = ["after", "is_dead_error", "Throttle"]

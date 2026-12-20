@@ -40,7 +40,7 @@ class RecordHud(QWidget):
         self._pulse = 0.0
 
         self._timer = QTimer(self)
-        self._timer.setInterval(60)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
 
     # ------------------------------------------------------------------
@@ -71,7 +71,8 @@ class RecordHud(QWidget):
         self.hide()
 
     def _tick(self) -> None:
-        self._pulse = (self._pulse + 0.08) % 1.0
+        # 33ms 一帧（约 30fps），脉冲步长按帧间隔等比换算
+        self._pulse = (self._pulse + 0.045) % 1.0
         self.update()
 
     def mousePressEvent(self, e):

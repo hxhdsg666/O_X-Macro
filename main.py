@@ -66,6 +66,8 @@ def main() -> int:
     theme.resolve_fonts()
     # 先按上次保存的主题发布颜色，再生成样式表，否则首帧会是默认配色
     theme.set_theme(config.get("theme", theme.THEMES[0].key))
+    # 启动动画与主窗用同一套强调色（之前自定义主色要到主窗构造时才生效）
+    theme.set_custom_accent(str(config.get("accent") or ""))
     # 不再对 QApplication 设全局样式表：那会遍历所有控件重算样式，
     # 实测启动要 1~4 秒；主窗自己 setStyleSheet 效果一致且只算一次。
     app.setWindowIcon(icons.make_icon("macro", theme.ACCENT, 64))

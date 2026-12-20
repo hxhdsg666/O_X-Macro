@@ -313,12 +313,14 @@ class ChatBubble(QWidget):
             bubble = QLabel()
             bubble.setWordWrap(True)
             bubble.setTextFormat(Qt.RichText)
-            bubble.setText(_inline(text))
+            # 富文本会吞掉换行，多行想法要显式转成 <br>
+            bubble.setText(_inline(text).replace("\n", "<br>"))
             bubble.setMaximumWidth(560)
             bubble.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
             bubble.setStyleSheet(
-                f"background:{theme.CARD2}; color:{theme.TEXT}; border-radius:14px;"
-                "padding:10px 14px; font-size:13px;"
+                f"background:{theme.TEXT}; color:{theme.BG};"
+                "border-radius:16px; border-bottom-right-radius:6px;"
+                "padding:11px 15px; font-size:14px;"
             )
             row.addWidget(bubble, 0)
             return
@@ -336,11 +338,11 @@ class ChatBubble(QWidget):
         # 这就是用户反复报的「白边」。现在给气泡自己一层近乎实底的卡片，
         # 薄纱拉到最低也读得清字。
         col.setStyleSheet(
-            f"QWidget#AIBubble{{background:{theme.soft(theme.CARD, 232)};"
-            f"border:1px solid {theme.LINE}; border-radius:12px;}}"
+            f"QWidget#AIBubble{{background:{theme.soft(theme.CARD, 244)};"
+            "border:none; border-radius:0px;}"
         )
         v = QVBoxLayout(col)
-        v.setContentsMargins(14, 10, 14, 8)
+        v.setContentsMargins(14, 10, 14, 10)
         v.setSpacing(6)
 
         # 参考 WorkBuddy / DeepSeek：顶部先给完成状态与用时，
@@ -348,7 +350,8 @@ class ChatBubble(QWidget):
         # 这次请求到底做完了没有、花了多久、注入了哪些上下文。
         head = QLabel(i18n.t("已完成"))
         head.setStyleSheet(
-            f"color:{theme.ACCENT}; font-size:11px; background:transparent;")
+            f"color:{theme.TEXT3}; font-size:11px; font-weight:600;"
+            "background:transparent;")
         v.addWidget(head)
 
         # 步骤行
@@ -370,16 +373,53 @@ class ChatBubble(QWidget):
         # 代码块用 <table> 渲染（背景/边框/缩进都在），
         # 控件高度由 AutoText 按文档真实高度回写，绝不裁内容。
         prose, code_blocks = split_code_blocks(text)
-        parts = [md_to_html(prose)]
+        full_parts = [md_to_html(prose)]
         for code in code_blocks:
-            parts.append(_code_block_html(code))
+            full_parts.append(_code_block_html(code))
         body = AutoText()
         body.setStyleSheet(
             f"QTextBrowser{{background:transparent; color:{theme.TEXT};"
-            "border:none; font-size:13px;}"
+            "border:none; font-size:14px;}"
         )
-        body.set_content("".join(parts))
+        long_blocks = [c for c in code_blocks if len(c.splitlines()) > 18]
+        expand_btn: QPushButton | None = None
+        if long_blocks:
+            # 历史生成结果常带上百行事件 JSON；先把代码折成 10 行预览，
+            # 让页面第一屏回到「问题 + 结论」，需要时再展开完整数据。
+            preview_parts = [md_to_html(prose)]
+            total_lines = 0
+            for code in code_blocks:
+                lines = code.splitlines()
+                total_lines += len(lines)
+                if len(lines) > 18:
+                    more = len(lines) - 10
+                    preview_parts.append(_code_block_html(
+                        "\n".join(lines[:10]) +
+                        (f"\n… {more} more lines" if i18n.is_en()
+                         else f"\n… 还有 {more} 行")))
+                else:
+                    preview_parts.append(_code_block_html(code))
+            body.set_content("".join(preview_parts))
+            expand_btn = QPushButton(
+                (f"Expand all code · {total_lines} lines" if i18n.is_en()
+                 else f"展开全部代码 · {total_lines} 行"))
+            expand_btn.setCursor(Qt.PointingHandCursor)
+            expand_btn.setFixedHeight(28)
+            expand_btn.setStyleSheet(
+                f"QPushButton{{background:transparent; border:none;"
+                f"color:{theme.TEXT2}; font-size:12px; text-align:left;"
+                "padding:2px 6px; border-radius:7px;}"
+                f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
+            )
+            def _expand(_c=False, b=body, full="".join(full_parts), btn=expand_btn):
+                b.set_content(full)
+                btn.hide()
+            expand_btn.clicked.connect(_expand)
+        else:
+            body.set_content("".join(full_parts))
         v.addWidget(body)
+        if expand_btn is not None:
+            v.addWidget(expand_btn, 0, Qt.AlignLeft)
 
         # 操作栏
         tools = QHBoxLayout()
@@ -392,16 +432,10 @@ class ChatBubble(QWidget):
             ("载入编辑", "把这条回复放进右侧脚本编辑器继续改", self._on_edit),
         ):
             b = QPushButton(i18n.t(label))
-            b.setProperty("variant", "link")
-            b.setProperty("compact", True)
+            b.setObjectName("LinkBtn")
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedHeight(22)
+            b.setFixedHeight(24)
             b.setToolTip(i18n.t(tip))
-            b.setStyleSheet(
-                f"QPushButton{{color:{theme.TEXT3}; background:transparent;"
-                "border:none; font-size:11px; padding:0 6px;}"
-                f"QPushButton:hover{{color:{theme.ACCENT};}}"
-            )
             b.clicked.connect(slot)
             tools.addWidget(b)
         tools.addStretch(1)
@@ -482,7 +516,7 @@ class ChatBubble(QWidget):
         box = QWidget()
         box.setStyleSheet(
             f"QWidget{{background:{theme.INSET};"
-            f"border:1px solid {theme.LINE}; border-radius:8px;}}")
+            f"border:1px solid {theme.LINE}; border-radius:10px;}}")
         dv = QVBoxLayout(box)
         dv.setContentsMargins(10, 6, 10, 6)
         dv.setSpacing(4)
@@ -859,6 +893,7 @@ class ThinkingBubble(QWidget):
         self._reason_chunks: list[str] = []
         self._reason_lb: QLabel | None = None
         self._reason_pending = False
+        self._reason_scheduled = False
 
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 6, 0, 6)
@@ -871,11 +906,12 @@ class ThinkingBubble(QWidget):
         # 同 ChatBubble：执行过程也是一整块文字，必须有自己的底，
         # 否则亮壁纸上「正在生成…」这行字直接飘在画面上。
         col.setStyleSheet(
-            f"QWidget#AIBubble{{background:{theme.soft(theme.CARD, 232)};"
-            f"border:1px solid {theme.LINE}; border-radius:12px;}}"
+            f"QWidget#AIBubble{{background:{theme.soft(theme.CARD, 236)};"
+            f"border:1px solid {theme.LINE}; border-radius:14px;"
+            f"border-top-left-radius:5px;}}"
         )
         v = QVBoxLayout(col)
-        v.setContentsMargins(14, 10, 14, 8)
+        v.setContentsMargins(14, 10, 14, 10)
         v.setSpacing(3)
         self._v = v
 
@@ -918,7 +954,7 @@ class ThinkingBubble(QWidget):
         self._reason_box = QWidget()
         self._reason_box.setStyleSheet(
             f"QWidget{{background:{theme.INSET};"
-            f"border:1px solid {theme.LINE}; border-radius:8px;}}")
+            f"border:1px solid {theme.LINE}; border-radius:10px;}}")
         rb = QVBoxLayout(self._reason_box)
         rb.setContentsMargins(10, 6, 10, 6)
         rb.setSpacing(4)
@@ -972,11 +1008,15 @@ class ThinkingBubble(QWidget):
         self._reason_box.show()
         text = "".join(self._reason_chunks)
         self._reason_toggle.setText(i18n.t(f"思考过程 · {len(text)} 字"))
-        # 展开时实时刷新；收起时只攒字数，点开再一次性上屏
-        if self._reason_toggle.isChecked():
+        # 展开时实时刷新；收起时只攒字数，点开再一次性上屏。
+        # 合并 60ms 内的增量：以前每来一个分片就排一个定时器，流式输出时
+        # 一秒能排几十个回调、每个都重渲染整段富文本。
+        if self._reason_toggle.isChecked() and not self._reason_scheduled:
+            self._reason_scheduled = True
             qtguard.after(60, self._flush_reasoning, self)
 
     def _flush_reasoning(self) -> None:
+        self._reason_scheduled = False
         if not self._reason_pending:
             return
         self._reason_pending = False
@@ -1103,6 +1143,7 @@ class ChatStream(QScrollArea):
     retry_clicked = Signal(str)
     save_clicked = Signal(str)
     edit_clicked = Signal(str)
+    prompt_clicked = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1131,12 +1172,14 @@ class ChatStream(QScrollArea):
         self._holder = QWidget()
         self._holder.setStyleSheet("background:transparent;")
         self._lay = QVBoxLayout(self._holder)
-        self._lay.setContentsMargins(6, 8, 6, 8)
-        self._lay.setSpacing(2)
+        self._lay.setContentsMargins(18, 12, 18, 10)
+        self._lay.setSpacing(4)
         # 让 holder 的尺寸严格等于 layout 算出来的内容尺寸：
         # QScrollArea(widgetResizable=True) 会照这个尺寸给滚动范围，
         # 不再需要手工 setMinimumHeight，也就不会多出空白或压扁气泡。
         self._lay.setSizeConstraint(QLayout.SetMinAndMaxSize)
+        # 空状态：上下各留一条弹性空白，欢迎语垂直居中
+        self._lay.addStretch(1)
         self._empty = self._make_empty()
         self._lay.addWidget(self._empty)
         self._lay.addStretch(1)
@@ -1155,6 +1198,24 @@ class ChatStream(QScrollArea):
         self._relock.setSingleShot(True)
         self._relock.setInterval(50)
         self._relock.timeout.connect(self._apply_min_height)
+        # 滚底跟随用一个成员定时器节流：流式输出时 append_stream 每来一个
+        # 分片都会调用 _scroll_bottom，以前每次都新建 5 个 singleShot，
+        # 一秒能堆出上百个回调；现在只在末尾追几次，滚轮也更跟手。
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setSingleShot(True)
+        self._scroll_timer.timeout.connect(self._on_scroll_timer)
+        self._scroll_follow = 0
+        self._lock_at = 0.0
+        self._lock_armed = False
+        # 定高收敛：富文本折行是异步的，撑开→收紧要跑几轮才稳定；中文比英文
+        # 折行更多、轮数不定。用独立成员定时器反复量到高度连续几次不变为止，
+        # 不受 _lock_height 的 80ms 节流影响（长会话尤其不能被节流掐断）。
+        self._settle_timer = QTimer(self)
+        self._settle_timer.setSingleShot(True)
+        self._settle_timer.timeout.connect(self._on_settle)
+        self._settle_left = 0
+        self._settle_same = 0
+        self._settle_last = -1
 
     # -- 增删 -------------------------------------------------------------
     def begin_bulk(self) -> None:
@@ -1279,26 +1340,74 @@ class ChatStream(QScrollArea):
             if w is not None:
                 w.setParent(None)
                 w.deleteLater()
+        # 保留末尾弹性空白，再补一条前置弹性把欢迎语夹在中间
+        self._lay.insertStretch(0, 1)
         self._empty = self._make_empty()
-        self._lay.insertWidget(0, self._empty)
+        self._lay.insertWidget(1, self._empty)
         self._lock_height()
 
     # -- 内部 -------------------------------------------------------------
-    @staticmethod
-    def _make_empty() -> QLabel:
-        label = QLabel(
-            "今天帮你做些什么？写一句想法，AI 会把它变成能直接回放的宏。")
-        label.setWordWrap(True)
-        label.setAlignment(Qt.AlignCenter)
-        label.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:12px; background:transparent;")
-        return label
+    def _make_empty(self) -> QWidget:
+        """空态：品牌照片 + 宋体主句 + 三个可以直接点的示例。"""
+        from .widgets import BrandLogo
+        box = QWidget()
+        box.setStyleSheet("background:transparent;")
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 24, 0, 24)
+        v.setSpacing(10)
+        v.addStretch(1)
+
+        ico = BrandLogo(48)
+        title = QLabel(i18n.t("今天帮你做些什么？"))
+        title.setAlignment(Qt.AlignCenter)
+        title.setWordWrap(True)
+        title.setStyleSheet(
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
+            "font-size:24px; font-weight:600; background:transparent;")
+        sub = QLabel(i18n.t("写一句想法，AI 会把它变成能直接回放的宏。"))
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setWordWrap(True)
+        sub.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:13px; background:transparent;")
+        v.addWidget(ico, 0, Qt.AlignHCenter)
+        v.addWidget(title)
+        v.addWidget(sub)
+        chips = QHBoxLayout()
+        chips.setContentsMargins(0, 8, 0, 0)
+        chips.setSpacing(8)
+        chips.addStretch(1)
+        for label, prompt in (
+            ("连点打卡", "在屏幕中央的按钮上每 100 毫秒点击一次，共 20 次"),
+            ("游戏压枪", "按住鼠标左键，同时向下小幅移动鼠标做压枪宏"),
+            ("回车确认", "等待 1 秒后按回车键"),
+        ):
+            b = QPushButton(i18n.t(label))
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(32)
+            b.setStyleSheet(
+                f"QPushButton{{background:{theme.CARD}; color:{theme.TEXT2};"
+                f"border:1px solid {theme.LINE}; border-radius:16px;"
+                "padding:0 14px; font-size:12px;}"
+                f"QPushButton:hover{{background:{theme.INSET}; color:{theme.TEXT};"
+                f"border-color:{theme.LINE2};}}"
+            )
+            b.clicked.connect(lambda _c=False, p=prompt: self.prompt_clicked.emit(p))
+            chips.addWidget(b)
+        chips.addStretch(1)
+        v.addLayout(chips)
+        v.addStretch(1)
+        return box
 
     def _clear_empty(self) -> None:
         if self._empty is not None:
             self._lay.removeWidget(self._empty)
             self._empty.deleteLater()
             self._empty = None
+        # 顺手摘掉空态的前置弹性空白，让消息从顶部开始排
+        if self._lay.count() > 0:
+            first = self._lay.itemAt(0)
+            if first is not None and first.spacerItem() is not None:
+                self._lay.takeAt(0)
 
     def _lock_height(self) -> None:
         """把内容高度锁成 holder 的最小高度。
@@ -1315,8 +1424,22 @@ class ChatStream(QScrollArea):
         # resize 会不断重置成员定时器，导致它永远不到期。
         # 走 qtguard：页面重建后旧的 ChatStream 已销毁，
         # 残留的定时器回调不能再去访问已释放的 C++ 对象。
+        # 流式输出期间 add_step / append_reasoning 会高频调用本函数：
+        # 80ms 内只排一轮测量，避免几十个重复的布局重算。
+        import time as _time
+        now = _time.monotonic()
+        if self._lock_armed and now - self._lock_at < 0.08:
+            return
+        self._lock_armed = True
+        self._lock_at = now
         for delay in (0, 60, 180):
             qtguard.after(delay, self._apply_min_height, self)
+        # 启动收敛循环：最多 20 轮，每轮 40ms，连续 3 轮高度不变就提前收工。
+        # 用它兜住「最后一批气泡在三轮定时之后才加进来」的情况。
+        self._settle_left = 20
+        self._settle_same = 0
+        self._settle_last = -1
+        self._settle_timer.start(40)
 
     def _apply_min_height(self) -> None:
         """两段式定高：先撑开，再按真实底边收紧。
@@ -1354,6 +1477,7 @@ class ChatStream(QScrollArea):
                         self._holder.resize(self._holder.width(), hint_total)
                     finally:
                         self._applying = False
+                    # 撑开后由 _settle 收敛循环保证后面还有「收紧」轮。
                     return
                 # 已撑开，进入精确收缩阶段；之后不再回退去撑开
                 self._fitted = True
@@ -1380,6 +1504,25 @@ class ChatStream(QScrollArea):
         finally:
             self._measuring = False
 
+    def _on_settle(self) -> None:
+        """定高收敛循环：量到 holder 高度稳定，或到达轮数上限。"""
+        if self._settle_left <= 0:
+            return
+        self._apply_min_height()
+        if self._settle_left <= 0:
+            return
+        h = self._holder.minimumHeight()
+        if h == self._settle_last:
+            self._settle_same += 1
+        else:
+            self._settle_same = 0
+        self._settle_last = h
+        self._settle_left -= 1
+        # 连续 3 轮高度不变 = 已收敛；否则继续量。滚底跟随在 _scroll_timer
+        # 里也在跑，高度定下来后它会停到真正的底部。
+        if self._settle_same < 3:
+            self._settle_timer.start(40)
+
     def resizeEvent(self, event) -> None:   # noqa: N802 - Qt 命名
         super().resizeEvent(event)
         if getattr(self, "_applying", False):
@@ -1394,17 +1537,26 @@ class ChatStream(QScrollArea):
     def _scroll_bottom(self) -> None:
         # 必须每次现取滚动条：holder 高度是延迟写回的，缓存旧 bar
         # 的 maximum 会把视图停在半路，用户就得自己往上滑找正文。
-        def go():
+        try:
             bar = self.verticalScrollBar()
             bar.setValue(bar.maximum())
+        except RuntimeError:
+            return
+        # 正文折行 / 思考块展开都要等布局算完：用一个单发定时器在
+        # 40~900ms 内追几次，既保证停在底部，又不会堆出成百上千个回调。
+        self._scroll_follow = 5
+        self._scroll_timer.start(40)
 
-        go()
-        # 正文折行 / 思考块展开都要等布局算完，覆盖到 900ms 才稳。
-        # 全部走 qtguard：切语言/换主题会重建整个页面，旧 ChatStream
-        # 的 C++ 对象已被 deleteLater 销毁，残留的定时器一响就会抛
-        # RuntimeError: Internal C++ object (ChatStream) already deleted。
-        for delay in (30, 120, 300, 600, 900):
-            qtguard.after(delay, go, self)
+    def _on_scroll_timer(self) -> None:
+        try:
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.maximum())
+        except RuntimeError:
+            return
+        if self._scroll_follow > 0:
+            self._scroll_follow -= 1
+            # 越往后间隔越长：40 → 90 → 160 → 240 → 300ms
+            self._scroll_timer.start(60 + (5 - self._scroll_follow) * 60)
 
 
 # ---------------------------------------------------------------------------
@@ -1428,8 +1580,8 @@ class ChatComposer(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._apply_panel_style()
         v = QVBoxLayout(self)
-        v.setContentsMargins(14, 10, 12, 10)
-        v.setSpacing(6)
+        v.setContentsMargins(16, 12, 12, 10)
+        v.setSpacing(8)
 
         # 占位提示不能用 QPlainTextEdit 自带的 placeholderText：
         # 中文输入法组合期间文档还是空的，原生占位会和正在输入的拼音重叠，
@@ -1442,10 +1594,11 @@ class ChatComposer(QWidget):
         host_lay.setSpacing(0)
         self.editor = QPlainTextEdit()
         # 高度贴着内容走：1~4 行，超过就内部滚动
-        self.editor.setFixedHeight(42)
+        self.editor.setFixedHeight(44)
+        self.editor.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.editor.setStyleSheet(
             f"QPlainTextEdit{{background:transparent; color:{theme.TEXT};"
-            "border:none; font-family:" + theme.FONT + "; font-size:13px; padding:0;}"
+            "border:none; font-family:" + theme.FONT + "; font-size:14px; padding:0;}"
         )
         host_lay.addWidget(self.editor)
 
@@ -1464,7 +1617,7 @@ class ChatComposer(QWidget):
         self._hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._hint.setStyleSheet(
             f"color:{theme.TEXT3}; background:transparent; font-family:"
-            + theme.FONT + "; font-size:13px; padding:0 2px;")
+            + theme.FONT + "; font-size:14px; padding:0 2px;")
         self._hint_effect = QGraphicsOpacityEffect(self._hint)
         self._hint_effect.setOpacity(1.0)
         self._hint.setGraphicsEffect(self._hint_effect)
@@ -1479,14 +1632,16 @@ class ChatComposer(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
 
-        self.btn_context = QPushButton("＋")
-        self.btn_context.setFixedSize(30, 30)
+        self.btn_context = QPushButton("+")
+        self.btn_context.setFixedSize(32, 32)
         self.btn_context.setCursor(Qt.PointingHandCursor)
         self.btn_context.setToolTip(i18n.t("添加上下文：选择要操作的目标窗口"))
         self.btn_context.setStyleSheet(
-            f"QPushButton{{background:{theme.INSET}; color:{theme.TEXT2};"
-            f"border:1px solid {theme.LINE}; border-radius:15px; font-size:14px;}}"
-            f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
+            f"QPushButton{{background:{theme.CARD}; color:{theme.TEXT2};"
+            f"border:1px solid {theme.LINE}; border-radius:10px; font-size:18px;"
+            "padding:0 0 3px 0;}"
+            f"QPushButton:hover{{color:{theme.TEXT}; background:{theme.HOVER};"
+            f"border-color:{theme.LINE2};}}"
         )
         row.addWidget(self.btn_context)
 
@@ -1508,30 +1663,32 @@ class ChatComposer(QWidget):
         self.btn_screen.setStyleSheet(
             f"QPushButton{{background:transparent; color:{theme.TEXT3};"
             f"border:1px solid {theme.LINE}; border-radius:15px; padding:0 12px;"
-            "font-size:11px;}"
-            f"QPushButton:checked{{background:{theme.ACCENT_SOFT};"
-            f"color:{theme.ACCENT}; border-color:{theme.ACCENT};}}"
+            "font-size:12px;}"
+            f"QPushButton:hover{{color:{theme.TEXT}; background:{theme.HOVER};}}"
+            f"QPushButton:checked{{background:{theme.TEXT};"
+            f"color:{theme.BG}; border-color:{theme.TEXT}; font-weight:600;}}"
         )
         row.addWidget(self.btn_screen)
 
         self.btn_send = QPushButton("↑")
-        self.btn_send.setFixedSize(34, 34)
+        self.btn_send.setFixedSize(36, 36)
         self.btn_send.setCursor(Qt.PointingHandCursor)
         self.btn_send.setToolTip(i18n.t("发送（Ctrl+回车）"))
         self.btn_send.setStyleSheet(
-            f"QPushButton{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};"
-            "border:none; border-radius:17px; font-size:15px; font-weight:700;}"
-            f"QPushButton:hover{{background:{theme.ACCENT_D};}}"
+            f"QPushButton{{background:{theme.TEXT}; color:{theme.BG};"
+            "border:none; border-radius:18px; font-size:17px; font-weight:700;"
+            "padding:0 0 2px 0;}"
+            f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
             f"QPushButton:disabled{{background:{theme.INSET}; color:{theme.TEXT3};}}"
         )
         # 暂停按钮只在生成中出现；发送按钮在生成中变成「停止」
         self.btn_pause = QPushButton("暂停")
-        self.btn_pause.setFixedSize(46, 30)
+        self.btn_pause.setFixedSize(52, 30)
         self.btn_pause.setVisible(False)
         self.btn_pause.setCursor(Qt.PointingHandCursor)
         self.btn_pause.setStyleSheet(
             f"QPushButton{{background:{theme.INSET}; color:{theme.TEXT2};"
-            f"border:1px solid {theme.LINE}; border-radius:15px; font-size:11px;}}"
+            f"border:1px solid {theme.LINE}; border-radius:15px; font-size:12px;}}"
             f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
         )
         self.btn_pause.clicked.connect(self._on_pause)
@@ -1652,15 +1809,25 @@ class ChatComposer(QWidget):
     def _on_editor_changed(self) -> None:
         self._auto_grow()
         has_text = bool(self.editor.toPlainText())
-        self._set_hint_visible(not has_text and not self._ime_composing)
+        # 已有文字（含程序回填的历史输入）时直接隐去占位：此时不需要过渡，
+        # 而且页面刚构建时启动的透明度动画可能一直卡在 1.0，文字会叠在一起。
+        if has_text or self._ime_composing:
+            self._hint_anim.stop()
+            self._hint_visible = False
+            self._hint_effect.setOpacity(0.0)
+        else:
+            self._set_hint_visible(True)
 
     def _auto_grow(self) -> None:
         """按行数调整输入框高度：1~4 行，超出内部滚动。"""
-        line_h = 20
-        visual = self.editor.toPlainText().count("\n") + 1
-        height = min(4, max(1, visual)) * line_h + 4
+        width = max(120, self.editor.viewport().width())
+        doc = self.editor.document()
+        doc.setTextWidth(width)
+        # 用文档真实高度而不是数换行符：长句自动折行时也能长高，
+        # 否则输入框里会冒出半截滚动条。
+        height = int(min(112, max(40, doc.size().height() + 12)))
         old = self.editor.height()
-        self.editor.setFixedHeight(max(28, min(96, height)))
+        self.editor.setFixedHeight(height)
         if old != self.editor.height():
             QTimer.singleShot(0, self._position_hint)
 
@@ -1672,9 +1839,8 @@ class ChatComposer(QWidget):
         """给输入面板本身上色（不影响子控件）。"""
         self.setStyleSheet(
             f"QWidget#ChatComposer{{background:{theme.CARD2};"
-            f"border:1px solid {theme.LINE2}; border-radius:16px;}}"
+            f"border:1px solid {theme.LINE}; border-radius:18px;}}"
         )
-
     def text(self) -> str:
         return self.editor.toPlainText().strip()
 
@@ -1764,8 +1930,8 @@ class ChatComposer(QWidget):
             i18n.t("继续生成" if self._paused else "暂停生成"))
         self.btn_send.setEnabled(True)
         self.btn_send.setText("■" if busy else "↑")
-        self.btn_send.setToolTip(
-            "停止生成" if busy else "发送（Ctrl+回车）")
+        self.btn_send.setToolTip(i18n.t(
+            "停止生成" if busy else "发送（Ctrl+回车）"))
 
     def set_send_enabled(self, on: bool, reason: str = "") -> None:
         """空闲态的发送按钮；生成中的停止态由 set_busy 管。"""

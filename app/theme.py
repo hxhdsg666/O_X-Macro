@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """主题系统：9 套配色 + 全局 QSS 生成。
 
-设计原则
---------
-1. 中性底层 + 单一强调色。背景接近无彩，让强调色和 emoji 成为唯一的彩色；
-2. 三层明度：窗口底 → 卡片 → 内嵌块，靠明度差分层，不靠描边；
-3. 所有“白色蒙版”（hover / 轨道 / 虚线）都必须走 token，
-   否则浅色主题下会满屏隐形；
-4. 切换主题 = 更新模块级全局量 + 重建界面，见 MainWindow.rebuild()。
+设计语言（2026 v2「素纸工作室」）
+--------------------------------
+1. 暖灰纸面 + 纯白卡片 + 墨色文字，窗口内几乎只有一种彩色：强调色；
+2. 主要操作是「墨色药丸」按钮（深色主题下自动反相成浅色药丸），
+   强调色只留给数据、焦点与当前状态，不铺满界面；
+3. 标题用宋体（Noto Serif SC）做编辑感，正文用无衬线（Noto Sans SC）；
+4. 大圆角卡片、细描边、无阴影；状态切换靠明度差而不是装饰。
 
+切换主题 = 更新模块级全局量 + 重建界面，见 MainWindow.rebuild()。
 Qt 的 QSS 不支持小数 alpha，统一写成 0-255 整数。
 """
 
@@ -25,7 +26,7 @@ from PySide6.QtGui import QColor
 class Theme:
     key: str
     name: str          # 中文名
-    en: str            # 英文小字
+    en: str            # 英文名
     bg: str
     sidebar: str
     card: str
@@ -50,114 +51,123 @@ class Theme:
 
 
 THEMES: list[Theme] = [
-    # ---------------- 深色 ----------------
-    Theme(
-        key="muyun", name="暮云", en="MUYUN",
-        bg="#17171A", sidebar="#131316", card="#1E1E22", card2="#26262B", inset="#232327",
-        text="#ECECF1", text2="#A7A7B2", text3="#86868F",
-        accent="#8B7CF6", accent_d="#7A6BE2", accent_soft="rgba(139,124,246,40)",
-        danger="#FF6B7A", danger_soft="rgba(255,107,122,30)", warn="#E8B96A",
-        line="rgba(255,255,255,14)", line2="rgba(255,255,255,24)",
-        hover="rgba(255,255,255,10)", track="rgba(255,255,255,22)",
-        dash="rgba(255,255,255,32)", on_accent="#FFFFFF",
-    ),
-    Theme(
-        key="graphite", name="石墨", en="GRAPHITE",
-        bg="#141517", sidebar="#101113", card="#1B1C20", card2="#232429", inset="#202127",
-        text="#E9EAEF", text2="#A0A2AE", text3="#82848F",
-        accent="#6B9BFF", accent_d="#5A88EE", accent_soft="rgba(107,155,255,40)",
-        danger="#FF6E7A", danger_soft="rgba(255,110,122,30)", warn="#F0C05A",
-        line="rgba(255,255,255,14)", line2="rgba(255,255,255,24)",
-        hover="rgba(255,255,255,10)", track="rgba(255,255,255,22)",
-        dash="rgba(255,255,255,32)", on_accent="#FFFFFF",
-    ),
-    Theme(
-        key="jade", name="松石", en="JADE",
-        bg="#131715", sidebar="#0F1311", card="#1A201D", card2="#222925", inset="#1F2623",
-        text="#E7F0EB", text2="#A0B0A8", text3="#82908A",
-        accent="#4FD1A5", accent_d="#3FBD92", accent_soft="rgba(79,209,165,38)",
-        danger="#FF7B7B", danger_soft="rgba(255,123,123,28)", warn="#E8C06A",
-        line="rgba(255,255,255,13)", line2="rgba(255,255,255,22)",
-        hover="rgba(255,255,255,10)", track="rgba(255,255,255,20)",
-        dash="rgba(255,255,255,30)", on_accent="#062018",
-    ),
-    Theme(
-        key="sakura", name="樱雾", en="SAKURA",
-        bg="#18151A", sidebar="#141116", card="#201C22", card2="#28232B", inset="#251F28",
-        text="#F3EAF0", text2="#B7A8B5", text3="#94879B",
-        accent="#F08CB0", accent_d="#DE7AA0", accent_soft="rgba(240,140,176,38)",
-        danger="#FF5F6D", danger_soft="rgba(255,95,109,28)", warn="#EFC16E",
-        line="rgba(255,255,255,14)", line2="rgba(255,255,255,24)",
-        hover="rgba(255,255,255,10)", track="rgba(255,255,255,22)",
-        dash="rgba(255,255,255,32)", on_accent="#2B0B19",
-    ),
-    Theme(
-        key="amber", name="落日", en="SUNSET",
-        bg="#171512", sidebar="#13110F", card="#1F1C18", card2="#272320", inset="#24201B",
-        text="#F3EEE8", text2="#B8AC9E", text3="#94897B",
-        accent="#F0A45C", accent_d="#DE9150", accent_soft="rgba(240,164,92,38)",
-        danger="#FF6B5B", danger_soft="rgba(255,107,91,28)", warn="#E8C46A",
-        line="rgba(255,255,255,14)", line2="rgba(255,255,255,24)",
-        hover="rgba(255,255,255,10)", track="rgba(255,255,255,22)",
-        dash="rgba(255,255,255,32)", on_accent="#2A1403",
-    ),
-    # ---------------- 浅色 ----------------
+    # ---------------- 浅色（默认「晨白」= 暖石色纸面 + 墨 + 钴蓝） ----------------
     Theme(
         key="daylight", name="晨白", en="DAYLIGHT",
-        bg="#F5F5F7", sidebar="#EFEFF2", card="#FFFFFF", card2="#FAFAFC", inset="#F0F0F4",
-        text="#1C1C21", text2="#5F5F6B", text3="#74747F",
-        accent="#6C63F0", accent_d="#5B52DE", accent_soft="rgba(108,99,240,26)",
-        danger="#D94651", danger_soft="rgba(217,70,81,22)", warn="#BF8420",
-        line="rgba(0,0,0,16)", line2="rgba(0,0,0,26)",
-        hover="rgba(0,0,0,7)", track="rgba(0,0,0,18)",
-        dash="rgba(0,0,0,36)", on_accent="#FFFFFF",
+        bg="#F5F4EF", sidebar="#F5F4EF", card="#FFFFFF", card2="#FBFAF7", inset="#F1EFE9",
+        text="#161616", text2="#5C5A55", text3="#6E6B65",
+        accent="#2451D8", accent_d="#1C42B8", accent_soft="rgba(36,81,216,24)",
+        danger="#C23A30", danger_soft="rgba(194,58,48,22)", warn="#8A5E0A",
+        line="rgba(22,22,22,17)", line2="rgba(22,22,22,38)",
+        hover="rgba(22,22,22,11)", track="rgba(22,22,22,26)",
+        dash="rgba(22,22,22,52)", on_accent="#FFFFFF",
         is_light=True,
     ),
     Theme(
         key="sand", name="米砂", en="SAND",
-        bg="#F7F4EF", sidebar="#F1EDE6", card="#FFFDFA", card2="#FAF6F0", inset="#F1ECE4",
-        text="#221E1A", text2="#665E55", text3="#786F63",
-        accent="#C97A45", accent_d="#B56A39", accent_soft="rgba(201,122,69,24)",
-        danger="#C4453F", danger_soft="rgba(196,69,63,20)", warn="#A97A1E",
-        line="rgba(60,45,30,18)", line2="rgba(60,45,30,30)",
-        hover="rgba(60,45,30,8)", track="rgba(60,45,30,20)",
-        dash="rgba(60,45,30,40)", on_accent="#FFFFFF",
+        bg="#F2EDE4", sidebar="#F2EDE4", card="#FFFDF9", card2="#FAF6EF", inset="#EEE8DD",
+        text="#201B15", text2="#5F574B", text3="#71685B",
+        accent="#4F6B3C", accent_d="#40582F", accent_soft="rgba(79,107,60,24)",
+        danger="#B6443A", danger_soft="rgba(182,68,58,22)", warn="#8A620F",
+        line="rgba(40,32,20,18)", line2="rgba(40,32,20,40)",
+        hover="rgba(40,32,20,11)", track="rgba(40,32,20,26)",
+        dash="rgba(40,32,20,52)", on_accent="#FFFFFF",
         is_light=True,
     ),
     Theme(
         key="mint", name="薄荷", en="MINT",
-        bg="#EFF4F1", sidebar="#E8EFEB", card="#FFFFFF", card2="#F5FAF7", inset="#EAF1EC",
-        text="#17211B", text2="#4E6055", text3="#63786C",
-        accent="#17A67C", accent_d="#0F9169", accent_soft="rgba(23,166,124,24)",
-        danger="#C7494F", danger_soft="rgba(199,73,79,20)", warn="#A87C22",
-        line="rgba(20,60,40,18)", line2="rgba(20,60,40,30)",
-        hover="rgba(20,60,40,8)", track="rgba(20,60,40,20)",
-        dash="rgba(20,60,40,38)", on_accent="#FFFFFF",
+        bg="#EEF2EC", sidebar="#EEF2EC", card="#FFFFFF", card2="#F5F8F3", inset="#E7EDE4",
+        text="#17201A", text2="#4D5B51", text3="#5E6E62",
+        accent="#1F7A55", accent_d="#176344", accent_soft="rgba(31,122,85,24)",
+        danger="#B94A44", danger_soft="rgba(185,74,68,22)", warn="#8A620F",
+        line="rgba(20,40,28,17)", line2="rgba(20,40,28,38)",
+        hover="rgba(20,40,28,11)", track="rgba(20,40,28,26)",
+        dash="rgba(20,40,28,52)", on_accent="#FFFFFF",
         is_light=True,
     ),
     Theme(
         key="blossom", name="樱雪", en="BLOSSOM",
-        bg="#FBF3F6", sidebar="#F4E9EE", card="#FFFFFF", card2="#FDF6F8", inset="#F7ECF0",
-        text="#281A20", text2="#6A5560", text3="#7B6871",
-        accent="#D9598A", accent_d="#C64A7B", accent_soft="rgba(217,89,138,24)",
-        danger="#C23B4A", danger_soft="rgba(194,59,74,20)", warn="#A87C22",
-        line="rgba(80,40,55,18)", line2="rgba(80,40,55,30)",
-        hover="rgba(80,40,55,8)", track="rgba(80,40,55,20)",
-        dash="rgba(80,40,55,38)", on_accent="#FFFFFF",
+        bg="#F6EFF0", sidebar="#F6EFF0", card="#FFFFFF", card2="#FBF6F7", inset="#F2E8EA",
+        text="#231A1C", text2="#5E4E52", text3="#6F5D62",
+        accent="#B24A6C", accent_d="#993B5A", accent_soft="rgba(178,74,108,24)",
+        danger="#B93F45", danger_soft="rgba(185,63,69,22)", warn="#8A620F",
+        line="rgba(55,30,38,17)", line2="rgba(55,30,38,38)",
+        hover="rgba(55,30,38,11)", track="rgba(55,30,38,26)",
+        dash="rgba(55,30,38,52)", on_accent="#FFFFFF",
         is_light=True,
+    ),
+    # ---------------- 深色 ----------------
+    Theme(
+        key="muyun", name="暮云", en="MUYUN",
+        bg="#101010", sidebar="#101010", card="#181817", card2="#1F1F1D", inset="#232321",
+        text="#F3F1EB", text2="#B4B0A8", text3="#918D86",
+        accent="#E4B467", accent_d="#D0A058", accent_soft="rgba(228,180,103,30)",
+        danger="#FF7B72", danger_soft="rgba(255,123,114,28)", warn="#E7BC6D",
+        line="rgba(255,255,255,14)", line2="rgba(255,255,255,30)",
+        hover="rgba(255,255,255,10)", track="rgba(255,255,255,24)",
+        dash="rgba(255,255,255,46)", on_accent="#1A1408",
+    ),
+    Theme(
+        key="graphite", name="石墨", en="GRAPHITE",
+        bg="#0F1011", sidebar="#0F1011", card="#17181A", card2="#1E2023", inset="#222428",
+        text="#ECEEF0", text2="#AAB0B8", text3="#8F959D",
+        accent="#86A8F5", accent_d="#7396E6", accent_soft="rgba(134,168,245,30)",
+        danger="#FF7B72", danger_soft="rgba(255,123,114,28)", warn="#E8BE6A",
+        line="rgba(255,255,255,14)", line2="rgba(255,255,255,30)",
+        hover="rgba(255,255,255,10)", track="rgba(255,255,255,24)",
+        dash="rgba(255,255,255,46)", on_accent="#0D1424",
+    ),
+    Theme(
+        key="jade", name="松石", en="JADE",
+        bg="#0D1311", sidebar="#0D1311", card="#151D1A", card2="#1B2521", inset="#202B27",
+        text="#E8F1EC", text2="#A6B5AE", text3="#8A9C94",
+        accent="#5CC9A7", accent_d="#4BB593", accent_soft="rgba(92,201,167,28)",
+        danger="#FF7B72", danger_soft="rgba(255,123,114,28)", warn="#E8C06A",
+        line="rgba(255,255,255,14)", line2="rgba(255,255,255,30)",
+        hover="rgba(255,255,255,10)", track="rgba(255,255,255,24)",
+        dash="rgba(255,255,255,44)", on_accent="#082019",
+    ),
+    Theme(
+        key="sakura", name="樱雾", en="SAKURA",
+        bg="#151114", sidebar="#151114", card="#1D171C", card2="#251E23", inset="#2A2228",
+        text="#F4EDF2", text2="#B8A9B5", text3="#978A93",
+        accent="#F094B6", accent_d="#DF81A3", accent_soft="rgba(240,148,182,28)",
+        danger="#FF7B72", danger_soft="rgba(255,123,114,28)", warn="#EFC16E",
+        line="rgba(255,255,255,14)", line2="rgba(255,255,255,30)",
+        hover="rgba(255,255,255,10)", track="rgba(255,255,255,24)",
+        dash="rgba(255,255,255,44)", on_accent="#2A0C19",
+    ),
+    Theme(
+        key="amber", name="落日", en="SUNSET",
+        bg="#14110D", sidebar="#14110D", card="#1C1813", card2="#241E18", inset="#29221B",
+        text="#F3EDE4", text2="#B7AC9D", text3="#968B7D",
+        accent="#ECA45C", accent_d="#DA9149", accent_soft="rgba(236,164,92,28)",
+        danger="#FF7B72", danger_soft="rgba(255,123,114,28)", warn="#E8C46A",
+        line="rgba(255,255,255,14)", line2="rgba(255,255,255,30)",
+        hover="rgba(255,255,255,10)", track="rgba(255,255,255,24)",
+        dash="rgba(255,255,255,44)", on_accent="#2A1403",
     ),
 ]
 
 FONT = '"Noto Sans SC"'
-DISPLAY = '"Noto Sans SC"'   # 标题 / 大数字用的字体，可被自带字体替换
+DISPLAY = '"Noto Serif SC"'
+BRAND = '"Noto Serif SC"'
 MONO = '"Consolas"'
 
-R_WINDOW = 16
-R_CARD = 18
+# 圆角尺度：窗口 > 卡片 > 内嵌块 > 控件（大圆角 + 药丸按钮是这版的底色）
+R_WINDOW = 20
+R_CARD = 22
 R_CTRL = 12
-R_BLOCK = 12
+R_BLOCK = 16
 
-CURRENT_KEY = THEMES[0].key
+# 间距尺度（页面/卡片内部统一按这组数取，避免 5/7/9 混用）
+SP_XS = 4
+SP_SM = 8
+SP_MD = 12
+SP_LG = 16
+SP_XL = 24
+
+CURRENT_KEY = "daylight"
 
 
 def _load_bundled_fonts() -> list[str]:
@@ -180,9 +190,9 @@ def _load_bundled_fonts() -> list[str]:
 
 def resolve_fonts() -> None:
     """按可用性挑选字体（必须在 QApplication 创建之后调用）。"""
-    global FONT, DISPLAY, MONO
+    global FONT, DISPLAY, MONO, BRAND
 
-    bundled = _load_bundled_fonts()
+    _load_bundled_fonts()
 
     try:
         from PySide6.QtGui import QFontDatabase
@@ -196,16 +206,17 @@ def resolve_fonts() -> None:
         if cand in fams or not fams:
             FONT = f'"{cand}"'
             break
+    for cand in ("Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun"):
+        if cand in fams:
+            DISPLAY = f'"{cand}"'
+            break
+    else:
+        DISPLAY = FONT
+    BRAND = DISPLAY
     for cand in ("Cascadia Mono", "Consolas", "Courier New"):
         if cand in fams or not fams:
             MONO = f'"{cand}"'
             break
-
-    # 有自带字体就优先用它做标题，营造圆润感；正文保持中性无衬线保证易读
-    if bundled:
-        DISPLAY = f'"{bundled[0]}"'
-    else:
-        DISPLAY = FONT
 
 
 _RGBA = re.compile(r"rgba\((\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)")
@@ -233,13 +244,22 @@ def soft(color: str, alpha: int) -> str:
     return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
 
 
+def _mix(a: str, b: str, t: float) -> str:
+    """把 QColor a 向 b 混合 t（0..1），返回 #rrggbb。"""
+    ca, cb = QColor(a), QColor(b)
+    r = int(round(ca.red() + (cb.red() - ca.red()) * t))
+    g = int(round(ca.green() + (cb.green() - ca.green()) * t))
+    bl = int(round(ca.blue() + (cb.blue() - ca.blue()) * t))
+    return "#%02X%02X%02X" % (r, g, bl)
+
+
 # ---------------------------------------------------------------------------
 # 模块级全局量：界面代码统一用 theme.ACCENT 这类写法，
 # 切换主题时只需要重写这些名字，再重建界面即可。
 # ---------------------------------------------------------------------------
 BG = SIDEBAR = CARD = CARD2 = INSET = ""
 TEXT = TEXT2 = TEXT3 = ""
-ACCENT = ACCENT_D = ACCENT_SOFT = ""
+ACCENT = ACCENT_D = ACCENT_SOFT = ACCENT_HALO = ""
 DANGER = DANGER_SOFT = WARN = ""
 LINE = LINE2 = HOVER = TRACK = DASH = ON_ACCENT = ""
 IS_LIGHT = False
@@ -252,20 +272,20 @@ CUSTOM_ACCENT: str = ""
 
 
 def _accent_family(hex_color: str) -> tuple[str, str, str]:
-    """由一个主色推出深色和柔色，保证按钮/光晕跟着一起变。"""
+    """由一个主色推出深色和柔色，保证按钮/焦点跟着一起变。"""
     c = QColor(hex_color)
     if not c.isValid():
         return ACCENT, ACCENT_D, ACCENT_SOFT
-    dark = c.darker(120).name()
-    return c.name(), dark, soft(c.name(), 40)
+    dark = c.darker(118).name()
+    return c.name(), dark, soft(c.name(), 26)
 
 
 def _publish(t: Theme) -> None:
     """把某套主题写进全局量。"""
     global BG, SIDEBAR, CARD, CARD2, INSET, TEXT, TEXT2, TEXT3
-    global ACCENT, ACCENT_D, ACCENT_SOFT, DANGER, DANGER_SOFT, WARN
+    global ACCENT, ACCENT_D, ACCENT_SOFT, ACCENT_HALO, DANGER, DANGER_SOFT, WARN
     global LINE, LINE2, HOVER, TRACK, DASH, ON_ACCENT, IS_LIGHT
-    global C_MOVE, C_CLICK, C_SCROLL, C_KEY, CURRENT_KEY, CUSTOM_ACCENT
+    global C_MOVE, C_CLICK, C_SCROLL, C_KEY, CURRENT_KEY
 
     BG, SIDEBAR, CARD, CARD2, INSET = t.bg, t.sidebar, t.card, t.card2, t.inset
     TEXT, TEXT2, TEXT3 = t.text, t.text2, t.text3
@@ -279,15 +299,13 @@ def _publish(t: Theme) -> None:
     # 事件类型色：贴着强调色取邻近色相，避免出现第四种“主色”
     C_MOVE = t.accent
     C_CLICK = t.accent_d
-    C_SCROLL = "#A07CF0" if not t.is_light else "#8C5FD0"
+    C_SCROLL = "#8B6BD8" if t.is_light else "#B7A0F0"
     C_KEY = t.warn
     # 自定义强调色最后覆盖，切主题后用户调的颜色依然生效
     if CUSTOM_ACCENT:
         ACCENT, ACCENT_D, ACCENT_SOFT = _accent_family(CUSTOM_ACCENT)
         C_MOVE, C_CLICK = ACCENT, ACCENT_D
-
-
-_publish(THEMES[0])
+    ACCENT_HALO = soft(ACCENT, 150)
 
 
 def set_custom_accent(hex_color: str) -> None:
@@ -325,36 +343,56 @@ QWidget {
     font-size: 13px;
 }
 
-/* ---------- 窗口骨架 ---------- */
+/* ---------- 窗口骨架：纸面 + 一条极细的边 ---------- */
 QWidget#Root {
     background: @BG@;
     border: 1px solid @LINE2@;
     border-radius: @R_WINDOW@px;
 }
 QWidget#Sidebar {
-    background: transparent;
+    background: @SIDEBAR@;
     border: none;
+    border-top-left-radius: @R_INNER@px;
+    border-bottom-left-radius: @R_INNER@px;
 }
-QWidget#TopBar  { border-bottom: 1px solid @LINE@; }
+QWidget#TopBar  { background: transparent; border: none; }
+QWidget#PageHeader { background: transparent; border: none; }
 QWidget#StatusBar {
     background: transparent;
     border-top: 1px solid @LINE@;
-    border-bottom-left-radius: @R_WINDOW@px;
-    border-bottom-right-radius: @R_WINDOW@px;
+    border-bottom-left-radius: @R_INNER@px;
+    border-bottom-right-radius: @R_INNER@px;
 }
 
-QLabel#H1       { font-family: @DISPLAY@; font-size: 22px; letter-spacing: 0.4px; }
+/* ---------- 页面标题：宋体大标题 + 一行说明 ---------- */
+QLabel#H1       { font-family: @DISPLAY@; font-size: 30px; font-weight: 600; letter-spacing: 0.5px; }
 QLabel#Sub      { color: @TEXT3@; font-size: 12px; }
-QLabel#Brand    { font-family: @DISPLAY@; font-size: 15px; }
-QLabel#BrandSub { color: @TEXT3@; font-size: 10px; letter-spacing: 1.2px; }
+QLabel#Brand    { font-family: @BRAND@; font-size: 19px; font-weight: 700; letter-spacing: 0.2px; }
+QLabel#BrandSub { color: @TEXT3@; font-size: 11px; letter-spacing: 0.6px; }
 
-/* ---------- 卡片 ---------- */
+/* ---------- 文字层级 ---------- */
+QLabel#FieldLabel { color: @TEXT@; font-size: 13px; font-weight: 500; background: transparent; }
+QLabel#RowTitle   { color: @TEXT@; font-size: 13px; font-weight: 500; background: transparent; }
+QLabel#FieldHint  { color: @TEXT3@; font-size: 12px; background: transparent; }
+QLabel#Muted      { color: @TEXT3@; font-size: 12px; background: transparent; }
+QLabel#Value      { color: @TEXT@; font-size: 13px; background: transparent; }
+QLabel#Caption    { color: @TEXT3@; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; background: transparent; }
+QLabel#BindChip   {
+    color: @TEXT@;
+    background: @INSET@;
+    border: 1px solid transparent;
+    border-radius: @R_CTRL@px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* ---------- 卡片：白纸、大圆角、没有彩色竖条 ---------- */
 QFrame#Card {
     background: @CARD@;
     border: 1px solid @LINE@;
     border-radius: @R_CARD@px;
 }
-QLabel#CardTitle { font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
+QLabel#CardTitle { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
 QLabel#CardSub   { color: @TEXT3@; font-size: 12px; }
 
 /* ---------- 内嵌块（日志 / 代码 / 提示） ---------- */
@@ -364,100 +402,156 @@ QFrame#Block {
     border-radius: @R_BLOCK@px;
 }
 QLabel#BlockLabel {
-    color: @TEXT3@;
-    font-size: 11px;
-    letter-spacing: 0.7px;
+    color: @TEXT2@;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
 }
 
 /* ---------- 按钮 ---------- */
-/* 注意：QSS 不支持 cursor 属性，写 "cursor: pointer" 只会刷一堆
-   Unknown property cursor 警告，还查不到真正的问题。 */
+/* Qt 的 QSS 不支持 cursor 属性，不要在样式里写 cursor。 */
 QPushButton {
     font-family: @FONT@;
+    background: @INSET@;
+    color: @TEXT@;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    font-size: 13px;
+    padding: 8px 14px;
 }
+QPushButton:hover { background: @GHOST_HOVER@; }
+QPushButton:pressed { background: @TRACK@; }
+QPushButton:disabled { color: @TEXT3@; background: @INSET@; }
+
+/* 主要操作：墨色药丸（深色主题自动反相） */
 QPushButton[variant="primary"] {
-    background: @ACCENT@;
-    color: @ON_ACCENT@;
+    background: @PRIMARY@;
+    color: @ON_PRIMARY@;
     border: none;
-    border-radius: @R_CTRL@px;
+    border-radius: 20px;
     font-size: 13px;
     font-weight: 600;
-    padding: 10px 16px;
+    padding: 10px 18px;
 }
-QPushButton[variant="primary"]:pressed { background: @ACCENT_D@; }
+QPushButton[variant="primary"]:hover { background: @PRIMARY_H@; }
+QPushButton[variant="primary"]:pressed { background: @PRIMARY_H@; }
 QPushButton[variant="primary"]:disabled {
     background: @INSET@; color: @TEXT3@; border: 1px solid @LINE@;
 }
 
+/* 次级操作：纸色药丸，悬停微微加深 */
 QPushButton[variant="ghost"] {
     background: @INSET@;
     color: @TEXT@;
-    border: none;
-    border-radius: @R_CTRL@px;
+    border: 1px solid transparent;
+    border-radius: 16px;
     font-size: 13px;
-    padding: 10px 16px;
+    padding: 8px 14px;
 }
-QPushButton[variant="ghost"]:hover { background: @HOVER@; }
-QPushButton[variant="ghost"]:disabled { background: @INSET@; color: @TEXT3@; }
+QPushButton[variant="ghost"]:hover,
+QPushButton[variant="ghost"][compact="true"]:hover { background: @GHOST_HOVER@; }
+QPushButton[variant="ghost"]:pressed,
+QPushButton[variant="ghost"][compact="true"]:pressed { background: @TRACK@; }
+QPushButton[variant="ghost"]:disabled {
+    background: @INSET@; color: @TEXT3@; border: 1px solid transparent;
+}
 
+/* 危险 / 停止：只描边，不用大色块 */
 QPushButton[variant="danger"] {
-    background: @DANGER_SOFT@;
+    background: transparent;
     color: @DANGER@;
-    border: none;
-    border-radius: @R_CTRL@px;
+    border: 1px solid @LINE2@;
+    border-radius: 20px;
     font-size: 13px;
     padding: 10px 16px;
 }
-QPushButton[variant="danger"]:hover { background: @HOVER@; }
-QPushButton[variant="danger"]:disabled { background: @INSET@; color: @TEXT3@; }
+QPushButton[variant="danger"]:hover {
+    background: @DANGER_SOFT@;
+    border: 1px solid @DANGER@;
+    color: @DANGER@;
+}
+QPushButton[variant="danger"]:disabled { background: transparent; color: @TEXT3@; border: 1px solid @LINE@; }
 
-/* 紧凑按钮：固定高度 26~34 的按钮不能沿用 10px 纵向内边距，否则文字被裁掉一半 */
+/* 紧凑按钮：固定高度 26~36 的按钮不能沿用 10px 纵向内边距 */
 QPushButton[compact="true"] {
-    padding: 0 10px;
+    padding: 0 12px;
     font-size: 12px;
+    border-radius: 14px;
 }
 QPushButton[compact="true"]:hover,
 QPushButton[compact="true"]:pressed,
-QPushButton[compact="true"]:disabled { padding: 0 10px; }
+QPushButton[compact="true"]:disabled { padding: 0 12px; }
 
-/* 幽灵按钮原来 hover 只换 10/255 的蒙版，肉眼几乎没反馈。
-   现在给一圈半透明光晕，按下时直接反色，点下去立刻看得见。 */
-QPushButton[variant="ghost"]:hover,
-QPushButton[variant="ghost"][compact="true"]:hover {
-    background: @ACCENT_SOFT@;
-    border: 1px solid @ACCENT_HALO@;
-    color: @TEXT@;
+/* 文字链按钮：气泡操作栏等弱化动作 */
+QPushButton#LinkBtn {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: @TEXT3@;
+    font-size: 11px;
+    padding: 2px 7px;
 }
-QPushButton[variant="ghost"]:pressed,
-QPushButton[variant="ghost"][compact="true"]:pressed {
-    background: @ACCENT@;
-    color: @ON_ACCENT@;
-    border: 1px solid @ACCENT@;
-}
+QPushButton#LinkBtn:hover { background: @HOVER@; color: @TEXT@; }
 
 QPushButton#WinBtn {
     background: transparent;
     border: none;
-    border-radius: 8px;
+    border-radius: 10px;
     color: @TEXT2@;
     font-size: 13px;
-    min-width: 30px; max-width: 30px;
+    min-width: 32px; max-width: 32px;
     min-height: 28px; max-height: 28px;
+    padding: 0;
 }
 QPushButton#WinBtn:hover { background: @HOVER@; color: @TEXT@; }
 QPushButton#WinBtn[win="close"]:hover { background: @DANGER@; color: #FFFFFF; }
 
 /* ---------- 输入 ---------- */
+QLineEdit {
+    background: @INSET@;
+    border: 1px solid transparent;
+    border-radius: @R_CTRL@px;
+    color: @TEXT@;
+    padding: 0 11px;
+    selection-background-color: @ACCENT@;
+    selection-color: @ON_ACCENT@;
+}
+QLineEdit:focus { border: 1px solid @ACCENT@; background: @CARD@; }
+
+QComboBox {
+    background: @INSET@;
+    border: 1px solid transparent;
+    border-radius: @R_CTRL@px;
+    color: @TEXT@;
+    padding: 5px 10px;
+}
+QComboBox:hover { background: @GHOST_HOVER@; }
+QComboBox:focus { border: 1px solid @ACCENT@; }
+QComboBox::drop-down { border: none; width: 18px; }
+QComboBox QAbstractItemView {
+    background: @CARD@;
+    color: @TEXT@;
+    border: 1px solid @LINE2@;
+    selection-background-color: @INSET@;
+    selection-color: @TEXT@;
+    outline: none;
+}
+
+QCheckBox { spacing: 7px; color: @TEXT@; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid @LINE2@; border-radius: 5px; background: @CARD@; }
+QCheckBox::indicator:checked { background: @TEXT@; border: 1px solid @TEXT@; }
+
 QFrame#NumBox {
     background: @INSET@;
-    border: none;
-    border-radius: @R_CTRL@px;
+    border: 1px solid transparent;
+    border-radius: 14px;
 }
 QLineEdit#Num {
     background: transparent;
     border: none;
     color: @TEXT@;
     font-size: 14px;
+    font-weight: 600;
     padding: 0 4px;
 }
 QPushButton#Step {
@@ -465,140 +559,176 @@ QPushButton#Step {
     border: none;
     color: @TEXT2@;
     font-size: 15px;
-    min-width: 32px; max-width: 32px;
-    border-radius: 8px;
+    min-width: 30px; max-width: 30px;
+    border-radius: 10px;
+    padding: 0;
 }
-QPushButton#Step:hover { color: @ACCENT@; background: @HOVER@; }
+QPushButton#Step:hover { color: @TEXT@; background: @HOVER@; }
+QPushButton#Step:pressed { background: @TRACK@; }
+QLabel#NumUnit {
+    color: @TEXT3@;
+    font-size: 11px;
+    background: transparent;
+}
 
+/* 分段控件：纸色轨道 + 墨色药丸，选中项一眼可见 */
 QFrame#SegBox {
     background: @INSET@;
-    border: none;
-    border-radius: @R_CTRL@px;
+    border: 1px solid transparent;
+    border-radius: 17px;
 }
 QPushButton#SegBtn {
     background: transparent;
     border: none;
-    border-radius: 9px;
+    border-radius: 13px;
     color: @TEXT2@;
-    font-size: 13px;
-    padding: 7px 0;
+    font-size: 12px;
+    padding: 6px 0;
 }
-QPushButton#SegBtn:hover { color: @TEXT2@; }
+QPushButton#SegBtn:hover { color: @TEXT@; }
 QPushButton#SegBtn:checked {
-    background: @ACCENT_SOFT@;
-    color: @ACCENT@;
+    background: @SEG_ON@;
+    color: @ON_SEG@;
     font-weight: 600;
 }
 
 QPushButton#Chip {
-    background: transparent;
-    border: none;
-    border-radius: 9px;
+    background: @INSET@;
+    border: 1px solid transparent;
+    border-radius: 14px;
     color: @TEXT2@;
     font-size: 12px;
     padding: 5px 0;
 }
-QPushButton#Chip:hover { color: @TEXT2@; background: @HOVER@; }
+QPushButton#Chip:hover { color: @TEXT@; background: @GHOST_HOVER@; }
 QPushButton#Chip:checked {
-    background: @ACCENT_SOFT@;
-    color: @ACCENT@;
+    background: @TEXT@;
+    color: @BG@;
     font-weight: 600;
 }
 QPushButton#Chip:disabled { color: @TEXT3@; }
 
 QLineEdit#Search {
-    background: @INSET@;
-    border: none;
-    border-radius: 11px;
+    background: @CARD@;
+    border: 1px solid @LINE@;
+    border-radius: 15px;
     color: @TEXT@;
-    padding: 8px 12px;
-    font-size: 12.5px;
+    padding: 8px 14px;
+    font-size: 12px;
     selection-background-color: @ACCENT@;
-    selection-color: #FFFFFF;
+    selection-color: @ON_ACCENT@;
 }
-QLineEdit#Search:focus { background: @CARD2@; }
+QLineEdit#Search:focus { background: @CARD@; border: 1px solid @TEXT3@; }
 
 /* ---------- 滑块 ---------- */
 QSlider::groove:horizontal {
-    height: 5px;
+    height: 4px;
     background: @TRACK@;
-    border-radius: 3px;
+    border-radius: 2px;
 }
-QSlider::sub-page:horizontal { background: @ACCENT@; border-radius: 3px; }
+QSlider::sub-page:horizontal { background: @TEXT@; border-radius: 2px; }
 QSlider::handle:horizontal {
     width: 14px; height: 14px;
     margin: -5px 0;
     border-radius: 7px;
-    background: #FFFFFF;
+    background: @TEXT@;
 }
 QSlider::handle:horizontal:hover { background: @ACCENT@; }
+QSlider::sub-page:horizontal:disabled { background: @TRACK@; }
+QSlider::handle:horizontal:disabled { background: @TEXT3@; }
 
 /* ---------- 滚动条 ---------- */
 QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical {
     background: transparent;
-    width: 10px;
-    margin: 2px 2px 2px 0;
+    width: 8px;
+    margin: 2px 1px 2px 1px;
 }
 QScrollBar::handle:vertical {
-    background: @TRACK@;
-    border-radius: 5px;
+    background: @LINE2@;
+    border-radius: 4px;
     min-height: 32px;
 }
 QScrollBar::handle:vertical:hover { background: @TEXT3@; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 1px 2px 1px 2px;
+}
+QScrollBar::handle:horizontal {
+    background: @LINE2@;
+    border-radius: 4px;
+    min-width: 32px;
+}
+QScrollBar::handle:horizontal:hover { background: @TEXT3@; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
 
-/* ---------- 日志 ---------- */
+/* ---------- 日志 / 菜单 / 提示 ---------- */
 QTextEdit#Log {
     background: transparent;
     border: none;
     color: @TEXT2@;
 }
 
-QToolTip {
-    background: @CARD2@;
+QMenu {
+    background: @CARD@;
     color: @TEXT@;
     border: 1px solid @LINE2@;
+    border-radius: 10px;
+    padding: 6px;
+}
+QMenu::item { padding: 6px 18px; border-radius: 7px; }
+QMenu::item:selected { background: @INSET@; }
+QMenu::separator { height: 1px; background: @LINE@; margin: 5px 8px; }
+
+QToolTip {
+    background: @TEXT@;
+    color: @BG@;
+    border: none;
     border-radius: 8px;
-    padding: 6px 9px;
+    padding: 6px 10px;
 }
 """
 
 
 def qss() -> str:
-    # 英文模式下译文比中文长 1.5~2 倍，中文字号/字距会让按钮文字溢出、
-    # 末字符被裁。换成窄一些的西文字体并整体收 1px，保证放得下。
     from . import i18n
+
     en = i18n.is_en()
-    font = '"Segoe UI"' if en else FONT
-    display = '"Segoe UI"' if en else DISPLAY
+    primary = TEXT
+    on_primary = BG
+    ghost_hover = _mix(INSET, TEXT, 0.07)
+    seg_on = CARD if IS_LIGHT else _mix(INSET, TEXT, 0.14)
+    on_seg = TEXT if IS_LIGHT else "#F3F1EB"
     table = {
         "BG": BG, "SIDEBAR": SIDEBAR, "CARD": CARD, "CARD2": CARD2, "INSET": INSET,
         "TEXT": TEXT, "TEXT2": TEXT2, "TEXT3": TEXT3,
         "ACCENT": ACCENT, "ACCENT_D": ACCENT_D, "ACCENT_SOFT": ACCENT_SOFT,
-        "ACCENT_HALO": soft(ACCENT, 150),
+        "ACCENT_HALO": ACCENT_HALO,
         "DANGER": DANGER, "DANGER_SOFT": DANGER_SOFT, "WARN": WARN,
         "LINE": LINE, "LINE2": LINE2, "HOVER": HOVER, "TRACK": TRACK,
         "ON_ACCENT": ON_ACCENT,
-        "FONT": font, "DISPLAY": display, "MONO": MONO,
+        "FONT": FONT, "DISPLAY": DISPLAY, "BRAND": BRAND, "MONO": MONO,
         "R_WINDOW": str(R_WINDOW), "R_CARD": str(R_CARD),
         "R_CTRL": str(R_CTRL), "R_BLOCK": str(R_BLOCK),
+        "R_INNER": str(max(0, R_WINDOW - 1)),
+        "PRIMARY": primary, "ON_PRIMARY": on_primary,
+        "PRIMARY_H": _mix(TEXT, BG, 0.16),
+        "GHOST_HOVER": ghost_hover,
+        "SEG_ON": seg_on, "ON_SEG": on_seg,
     }
     s = _QSS
     for k, v in table.items():
         s = s.replace(f"@{k}@", v)
     if en:
-        # 英文整体收一档；标题/品牌字距归零（中文的 letter-spacing
-        # 在英文长串上会把字数推宽导致裁切）。
-        s = s.replace("font-size: 13px;", "font-size: 12px;", 1)
-        s = s.replace("letter-spacing: 0.4px;", "letter-spacing: 0;")
-        s = s.replace("letter-spacing: 1.2px;", "letter-spacing: 0;")
-        s = s.replace("letter-spacing: 0.2px;", "letter-spacing: 0;")
-        # 英文译文偏长，长标签省略号收尾，不再撑破按钮边界
+        # 英文译文比中文长 1.5~2 倍：按钮与输入框收一档字号，防止溢出。
         s += (
-            "\nQLabel{text-overflow:ellipsis;}"
-            "\nQPushButton, QToolButton{text-overflow:ellipsis;}"
+            "\nQPushButton { font-size: 12px; }"
+            "\nQPushButton[variant=\"primary\"] { padding: 10px 14px; }"
+            "\nQLabel#FieldLabel, QLabel#RowTitle, QLabel#Value { font-size: 12px; }"
         )
     return s

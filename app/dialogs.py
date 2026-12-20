@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import (
+    QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QTimer,
+)
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
@@ -60,8 +61,8 @@ class TargetRow(QFrame):
         p.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self._selected:
-            p.setBrush(theme.qc(theme.ACCENT_SOFT))
-            p.setPen(QPen(theme.qc(theme.ACCENT), 1))
+            p.setBrush(theme.qc(theme.INSET))
+            p.setPen(QPen(theme.qc(theme.LINE2), 1))
         else:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(theme.qc(theme.LINE), 1))
@@ -91,7 +92,8 @@ class WindowPicker(QDialog):
 
         title = QLabel(i18n.t("选择录制目标"))
         title.setStyleSheet(
-            f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:18px;"
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:22px;"
+            "font-weight:600;"
         )
         sub = QLabel(i18n.t(
             "窗口模式下动作会发给该窗口，不抢焦点；也可以选「应用全局」。"
@@ -380,7 +382,7 @@ class RiskDialog(QDialog):
         v.addSpacing(10)
         tip = QLabel(
             f'<span style="color:{theme.TEXT3};">若无法返回，按 </span>'
-            f'<span style="color:{theme.ACCENT}; font-weight:600;">Alt + 回车</span>'
+            f'<span style="color:{theme.TEXT}; font-weight:600;">Alt + 回车</span>'
             f'<span style="color:{theme.TEXT3};"> 恢复到本次备份。</span>'
         )
         tip.setTextFormat(Qt.RichText)
@@ -453,6 +455,7 @@ class Toast(QWidget):
         self._text, self._kind = text, kind
         self._resize_to_text()
         self._reposition()
+        self._watch_parent()
         self.show()
         self.raise_()
         self._anim.stop()
@@ -475,8 +478,28 @@ class Toast(QWidget):
 
     def _resize_to_text(self) -> None:
         metrics = QFontMetrics(self.font())
-        width = max(180, min(520, metrics.horizontalAdvance(self._text) + 74))
+        need = metrics.horizontalAdvance(self._text)
+        width = max(180, min(520, need + 74))
+        # 超过 520px 的长提示直接省略号收尾，不能硬裁成半句话
+        self._shown = (self._text if need + 74 <= 520
+                       else metrics.elidedText(self._text, Qt.ElideRight, 520 - 74))
         self.setFixedSize(width, 44)
+        self.setToolTip(self._text if self._shown != self._text else "")
+
+    def _watch_parent(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None and parent is not getattr(self, "_watched", None):
+            try:
+                parent.installEventFilter(self)
+                self._watched = parent
+            except RuntimeError:
+                self._watched = None
+
+    def eventFilter(self, obj, event):
+        # 窗口缩放时提示条跟着重新居中，不会停在旧位置
+        if obj is getattr(self, "_watched", None) and event.type() == QEvent.Resize:
+            self._reposition()
+        return super().eventFilter(obj, event)
 
     def _reposition(self) -> None:
         parent = self.parentWidget()
@@ -491,12 +514,14 @@ class Toast(QWidget):
         p.setBrush(QColor(theme.CARD2))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
 
-        color = theme.DANGER if self._kind == "error" else theme.ACCENT
+        color = (theme.DANGER if self._kind == "error" else
+                 theme.WARN if self._kind == "warn" else theme.TEXT)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(color))
         p.drawEllipse(QRectF(16, self.height() / 2 - 3.5, 7, 7))
 
         p.setPen(QColor(theme.TEXT))
         p.drawText(self.rect().adjusted(32, 0, -14, 0),
-                   Qt.AlignVCenter | Qt.AlignLeft, self._text)
+                   Qt.AlignVCenter | Qt.AlignLeft,
+                   getattr(self, "_shown", self._text))
         p.end()

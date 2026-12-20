@@ -18,11 +18,11 @@ import time
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+    QBoxLayout, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
     QVBoxLayout, QWidget,
 )
 
-from .. import config, i18n, theme
+from .. import config, i18n, icons, theme
 from ..core import feedback, hotkeys, macros, playback, power, qtguard, unified
 from ..core.appinfo import (
     activate_hwnd, activate_window, current_app, foreground_handle,
@@ -173,8 +173,19 @@ class MacroPage(ResponsivePage):
         self._resuming = False    # 这次启动是断点续接
         self._last_opts: dict = {}  # 定格参数，续接时原样复用
 
-        self._make_root()
-        self.set_columns(self._build_main(), self._build_side(), 112, 100)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        self._root = root
+        root.addWidget(self._build_record_hero())
+
+        cols = QBoxLayout(QBoxLayout.LeftToRight)
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(16)
+        cols.addWidget(self._build_main(), 112)
+        cols.addWidget(self._build_side(), 100)
+        root.addLayout(cols, 1)
+        self._cols = cols
 
         self._toast = None
         self.hud.clicked.connect(self.stop_all)
@@ -211,16 +222,8 @@ class MacroPage(ResponsivePage):
     # ==================================================================
     # 左栏：录制
     # ==================================================================
-    def _build_main(self) -> QWidget:
-        box = QWidget()
-        v = QVBoxLayout(box)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(14)
-        v.addWidget(self._build_record_card())
-        v.addWidget(self._build_events(), 1)
-        return box
-
-    def _build_record_card(self) -> QWidget:
+    def _build_record_hero(self) -> QWidget:
+        """顶部主卡：当前状态 + 一键录制；这是这一页最先要回答的问题。"""
         card = Card("录制", "未选择目标")
         self.record_card = card
         body = card.body()
@@ -228,8 +231,8 @@ class MacroPage(ResponsivePage):
 
         hero = QWidget()
         h = QHBoxLayout(hero)
-        h.setContentsMargins(0, 2, 0, 8)
-        h.setSpacing(18)
+        h.setContentsMargins(0, 2, 0, 0)
+        h.setSpacing(24)
 
         self.rec_btn = RecordButton()
         self.rec_btn.toggled.connect(lambda _on: self.toggle_record())
@@ -240,7 +243,8 @@ class MacroPage(ResponsivePage):
 
         self.state_label = QLabel("已就绪")
         self.state_label.setStyleSheet(
-            f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:28px;"
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
+            "font-size:34px; font-weight:600; letter-spacing:0.5px;"
         )
         self.hint_label = QLabel("")
         self.hint_label.setTextFormat(Qt.RichText)
@@ -250,11 +254,11 @@ class MacroPage(ResponsivePage):
         # 允许随换行长高，否则英文长句第二行会被硬裁掉。
         self.hint_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.MinimumExpanding)
         self.hint_label.setMinimumWidth(0)
-        self.hint_label.setStyleSheet(f"font-size:12px; color:{theme.TEXT3};")
+        self.hint_label.setStyleSheet(f"font-size:13px; color:{theme.TEXT2};")
 
         stats = QHBoxLayout()
-        stats.setContentsMargins(0, 6, 0, 0)
-        stats.setSpacing(24)
+        stats.setContentsMargins(0, 12, 0, 0)
+        stats.setSpacing(34)
         self.st_events = Stat("0", "事件")
         self.st_time = Stat("0.0s", "时长")
         self.st_target = Stat("—", "程序", theme.TEXT2)
@@ -266,16 +270,96 @@ class MacroPage(ResponsivePage):
         info.addWidget(self.hint_label)
         info.addLayout(stats)
 
+        acts = QVBoxLayout()
+        acts.setContentsMargins(0, 0, 0, 0)
+        acts.setSpacing(8)
+        acts.addWidget(QWidget(), 1)
+
+        self.btn_record = QPushButton("开始录制")
+        self.btn_record.setProperty("variant", "primary")
+        self.btn_record.setCursor(Qt.PointingHandCursor)
+        self.btn_record.setFixedHeight(46)
+        self.btn_record.setMinimumWidth(152)
+        self.btn_record.clicked.connect(self.toggle_record)
+
+        self.btn_stop = QPushButton("停止")
+        self.btn_stop.setProperty("variant", "danger")
+        self.btn_stop.setCursor(Qt.PointingHandCursor)
+        self.btn_stop.setFixedHeight(40)
+        self.btn_stop.setMinimumWidth(152)
+        self.btn_stop.setEnabled(False)
+        self.btn_stop.clicked.connect(self.stop_all)
+
+        acts.addWidget(self.btn_record)
+        acts.addWidget(self.btn_stop)
+
         h.addWidget(self.rec_btn)
         h.addLayout(info, 1)
+        h.addLayout(acts)
         body.addWidget(hero)
-        body.addWidget(hline())
+        return card
 
-        body.addWidget(self._build_actions())
-        body.addWidget(hline())
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        cols = getattr(self, "_cols", None)
+        if cols is None:
+            return
+        width = self.width()
+        narrow = self._narrow
+        if narrow is None:
+            narrow = width < self.NARROW_AT
+        elif narrow and width > self.WIDE_AT:
+            narrow = False
+        elif not narrow and width < self.NARROW_AT:
+            narrow = True
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        if narrow:
+            cols.setDirection(QBoxLayout.TopToBottom)
+            cols.setStretch(0, 0)
+            cols.setStretch(1, 0)
+        else:
+            cols.setDirection(QBoxLayout.LeftToRight)
+            cols.setStretch(0, 112)
+            cols.setStretch(1, 100)
+
+    def _build_main(self) -> QWidget:
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(16)
+        v.addWidget(self._build_record_card())
+        v.addWidget(self._build_events(), 1)
+        return box
+
+    def _build_play_tips(self) -> QWidget:
+        """回放说明：放在右栏底部，紧跟回放参数读完。"""
+        tips = Block("回放说明")
+        tv = tips.body()
+        tv.setSpacing(4)
+        for text in (
+            "后台模式把动作发给目标窗口，不动你的鼠标",
+            "全局模式等价真人操作，回放时别碰键盘鼠标",
+        ):
+            t = QLabel(f'<span style="color:{theme.ACCENT};">·</span>&nbsp;&nbsp;{text}')
+            t.setTextFormat(Qt.RichText)
+            t.setWordWrap(True)
+            t.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+            tv.addWidget(t)
+        return tips
+
+    def _build_record_card(self) -> QWidget:
+        """录制选项卡：范围 / 目标 / 录制键（主开关已经在上方主卡）。"""
+        card = Card("录制选项")
+        self.record_options = card
+        body = card.body()
+        body.setSpacing(0)
+
         body.addWidget(self._build_scope())
         body.addWidget(hline())
         body.addWidget(self._build_target_row())
+        body.addWidget(hline())
 
         self.rec_bind = BindField(self._saved_binds["record"], "绑定录制键",
                                   "按一下进入待命，再按一下开始 / 结束")
@@ -286,29 +370,6 @@ class MacroPage(ResponsivePage):
         self.rec_bind.capture_finished.connect(self._resume_watchers)
         body.addWidget(form_row("录制键", self.rec_bind, hint="再按一次结束"))
         return card
-
-    def _build_actions(self) -> QWidget:
-        box = QWidget()
-        h = QHBoxLayout(box)
-        h.setContentsMargins(0, 10, 0, 10)
-        h.setSpacing(8)
-
-        self.btn_record = QPushButton("开始录制")
-        self.btn_record.setProperty("variant", "primary")
-        self.btn_record.setCursor(Qt.PointingHandCursor)
-        self.btn_record.setFixedHeight(40)
-        self.btn_record.clicked.connect(self.toggle_record)
-
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.setProperty("variant", "danger")
-        self.btn_stop.setCursor(Qt.PointingHandCursor)
-        self.btn_stop.setFixedHeight(40)
-        self.btn_stop.setEnabled(False)
-        self.btn_stop.clicked.connect(self.stop_all)
-
-        h.addWidget(self.btn_record, 2)
-        h.addWidget(self.btn_stop, 1)
-        return box
 
     def _build_scope(self) -> QWidget:
         box = QWidget()
@@ -430,14 +491,14 @@ class MacroPage(ResponsivePage):
         ee.setContentsMargins(0, 0, 0, 0)
         ee.setSpacing(7)
         ee.addStretch(1)
-        eico = QLabel("⌨️")
+        eico = QLabel()
         eico.setAlignment(Qt.AlignHCenter)
-        eico.setStyleSheet(
-            'font-family:"Segoe UI Emoji"; font-size:26px; background:transparent;'
-        )
+        eico.setPixmap(icons.make_pixmap("keyboard", theme.TEXT3, 26))
+        eico.setStyleSheet("background:transparent;")
         self.ev_empty_title = QLabel("还没有事件")
         self.ev_empty_title.setAlignment(Qt.AlignHCenter)
-        self.ev_empty_title.setStyleSheet(f"color:{theme.TEXT2}; font-size:12.5px;")
+        self.ev_empty_title.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:13px; font-weight:600;")
         self.ev_empty_desc = QLabel("开始录制后，这里会逐条列出按键与鼠标落点")
         self.ev_empty_desc.setAlignment(Qt.AlignHCenter)
         self.ev_empty_desc.setWordWrap(True)
@@ -668,6 +729,7 @@ class MacroPage(ResponsivePage):
         v.setSpacing(14)
         v.addWidget(self._build_playback_card(), 1)
         v.addWidget(self._build_hotkey_card())
+        v.addWidget(self._build_play_tips())
         return box
 
     def _build_playback_card(self) -> QWidget:
@@ -738,6 +800,12 @@ class MacroPage(ResponsivePage):
         ph.addWidget(self.play_info)
         body.addWidget(prow)
 
+        # ----- 触发方式：点一下切换 / 按住重来 / 按住续接 -----
+        self.mode_seg = Segmented([label for _k, label in TRIGGER_MODES],
+                                  _mode_index(self._trigger_mode))
+        self.mode_seg.changed.connect(self._on_trigger_mode)
+        body.addWidget(ruled(form_row("触发方式", self.mode_seg, hint="松手后怎么办")))
+
         # ----- 回放设置 -----
         self.speed = SliderRow(5, 50, 10, suffix="x", scale=0.1, decimals=1)
         body.addWidget(ruled(form_row("回放速度", self.speed)))
@@ -800,41 +868,20 @@ class MacroPage(ResponsivePage):
         self.gap.valueChanged.connect(self._push_shared_settings)
         self.play_scope.changed.connect(self._push_shared_settings)
 
-        # 说明贴着卡片底：中间的空档留给表单，一条细线把"设置区"和"说明区"分开，
-        # 否则那一大块空白看起来像没排完
+        # 说明已经移到左栏底部；这里留一个弹性空白，卡片高度随内容走
         body.addStretch(1)
-        body.addWidget(hline())
-        body.addSpacing(4)
-        tips = Block("回放说明")
-        tv = tips.body()
-        tv.setSpacing(4)
-        for text in (
-            "后台模式把动作发给目标窗口，不动你的鼠标",
-            "全局模式等价真人操作，回放时别碰键盘鼠标",
-        ):
-            t = QLabel(f'<span style="color:{theme.TEXT3};">·</span>&nbsp;&nbsp;{text}')
-            t.setTextFormat(Qt.RichText)
-            t.setWordWrap(True)
-            t.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
-            tv.addWidget(t)
-        body.addWidget(tips)
         return card
 
     def _build_hotkey_card(self) -> QWidget:
-        """热键单独一张卡：和「回放怎么跑」分开，找键位时不用在长表单里翻。"""
-        card = Card("热键", "录制和回放都能用")
+        """回放键 / 停止键并排一行：和「回放怎么跑」分开，又不占整屏高度。"""
+        card = Card("快捷键", "回放与停止", margins=(22, 14, 22, 16), spacing=8)
         self.hotkey_card = card
         body = card.body()
         body.setSpacing(0)
 
-        # 触发方式和连点器保持一致：点一下开、再点一下关，或者按住才跑。
-        # 按键回放不再需要先点「开始」再点「停止」
-        self.mode_seg = Segmented([label for _k, label in TRIGGER_MODES],
-                                  _mode_index(self._trigger_mode))
-        self.mode_seg.changed.connect(self._on_trigger_mode)
-        body.addWidget(ruled(form_row("触发方式", self.mode_seg,
-                                      hint="松手后怎么办", height=44)))
-
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 2, 0, 0)
+        row.setSpacing(12)
         self.play_bind = BindField(self._saved_binds["play"], "绑定回放键",
                                    "回放当前选中的脚本")
         self.play_bind.bind_changed.connect(
@@ -842,8 +889,6 @@ class MacroPage(ResponsivePage):
         )
         self.play_bind.capture_started.connect(self._suspend_watchers)
         self.play_bind.capture_finished.connect(self._resume_watchers)
-        body.addWidget(ruled(form_row("回放键", self.play_bind,
-                                      hint="回放当前脚本", height=44)))
 
         self.stop_bind = BindField(self._saved_binds["stop"], "绑定停止键",
                                    "录制、回放都能立刻中断")
@@ -852,10 +897,17 @@ class MacroPage(ResponsivePage):
         )
         self.stop_bind.capture_started.connect(self._suspend_watchers)
         self.stop_bind.capture_finished.connect(self._resume_watchers)
-        body.addWidget(form_row("停止键", self.stop_bind,
-                                hint="任何时候都能停", height=44))
 
-        body.addStretch(1)
+        for caption, field in (("回放键", self.play_bind), ("停止键", self.stop_bind)):
+            col = QVBoxLayout()
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(5)
+            cap = QLabel(caption)
+            cap.setObjectName("FieldHint")
+            col.addWidget(cap)
+            col.addWidget(field)
+            row.addLayout(col, 1)
+        body.addLayout(row)
         return card
 
     def _build_target_row(self) -> QWidget:
@@ -1024,6 +1076,9 @@ class MacroPage(ResponsivePage):
         # 连点器的触发键也要让开：同一个键会被两套全局监听同时处理
         trig = unified.clicker_trigger()
         tokens.add(f"{trig.kind}:{trig.value}".lower())
+        # 总开关热键是常驻监听，脚本热键撞上会同时切换开关
+        pk = power.hotkey()
+        tokens.add(f"{pk.kind}:{pk.value}".lower())
         return tokens
 
     def refresh_macro_hotkeys(self) -> None:
@@ -1122,7 +1177,8 @@ class MacroPage(ResponsivePage):
     def _set_state_text(self, text: str, color: str) -> None:
         self.state_label.setText(i18n.t(text))
         self.state_label.setStyleSheet(
-            f"color:{color}; font-family:{theme.DISPLAY}; font-size:28px;"
+            f"color:{color}; font-family:{theme.DISPLAY};"
+            "font-size:34px; font-weight:600; letter-spacing:0.5px;"
         )
 
     def _set_hint(self, text: str, error: bool = False, accent: bool = False) -> None:

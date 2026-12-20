@@ -17,11 +17,12 @@ import pathlib
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QVBoxLayout,
+    QWidget,
 )
 
-from .. import i18n, sysdlg, theme
+from .. import i18n, icons, sysdlg, theme
 from ..core import feedback, hotkeys, macros, playback, power, qtguard
 from ..core.binder import BindCapture
 from ..core.keys import KeyBind
@@ -281,6 +282,8 @@ class EditDialog(QDialog):
 # 列表行
 # ----------------------------------------------------------------------------
 class MacroRow(QFrame):
+    """两行式条目：名字 + 一行元信息（应用 · 时长 · 时间 · 事件数），操作收在右侧。"""
+
     activated = Signal(object)
     play_clicked = Signal(object)
     stop_clicked = Signal(object)
@@ -298,13 +301,13 @@ class MacroRow(QFrame):
         self._flash = False
         self._flash_left = 0
 
-        self.setFixedHeight(46)
+        self.setFixedHeight(66)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_StyledBackground, False)
 
         h = QHBoxLayout(self)
-        h.setContentsMargins(12, 0, 10, 0)
-        h.setSpacing(8)
+        h.setContentsMargins(14, 0, 12, 0)
+        h.setSpacing(12)
 
         # 批量勾选框：只负责标记，不参与原来的单选 / 回放状态
         self.check = QCheckBox()
@@ -313,138 +316,114 @@ class MacroRow(QFrame):
         self.check.setStyleSheet(_check_style())
         h.addWidget(self.check)
 
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(3)
+
         name = QLabel()
-        metrics = QFontMetrics(name.font())
-        name.setText(metrics.elidedText(macro.name, Qt.ElideRight, 230))
+        fm = QFontMetrics(name.font())
+        name.setText(fm.elidedText(macro.name, Qt.ElideRight, 360))
         name.setToolTip(macro.name)
-        name.setStyleSheet(f"color:{theme.TEXT}; font-size:12px;")
+        name.setStyleSheet(f"color:{theme.TEXT}; font-size:14px; font-weight:500;")
 
+        meta = QLabel(
+            f"{macro.app}  ·  {macros.human_duration(macro.duration)}"
+            f"  ·  {macros.human_created(macro.created)}"
+            f"  ·  {len(macro.events)} {i18n.t('事件')}"
+        )
+        meta.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
+        meta.setToolTip(str(macro.created))
+
+        col.addWidget(name)
+        col.addWidget(meta)
+        h.addLayout(col, 1)
+
+        # 脚本热键：绑了才亮出一枚键帽；没绑就留白，不占视线
         bind = parse_hotkey(macro.hotkey)
-        hot = QLabel(bind.label if bind else "—")
-        hot.setFixedWidth(COLS["hot"])
-        hot.setAlignment(Qt.AlignCenter)
-        hot.setStyleSheet(
-            (f"color:{theme.ACCENT}; background:{theme.ACCENT_SOFT}; border-radius:6px;"
-             "font-size:10px; padding:2px 0;")
-            if bind else f"color:{theme.TEXT3}; font-size:11px;"
-        )
-
-        app = QLabel(macro.app)
-        app.setFixedWidth(COLS["app"])
-        app.setToolTip(macro.app)
-        app.setStyleSheet(f"color:{theme.TEXT2}; font-size:12px;")
-
-        dur = QLabel(macros.human_duration(macro.duration))
-        dur.setFixedWidth(COLS["dur"])
-        dur.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
-        )
-
-        # 创建时间：宏数据里本来就有 created 字段，只是以前没显示出来。
-        # 显示成「今天 14:32 / 昨天 09:05 / 12-03 21:40」，一眼看出先后。
-        when = QLabel(macros.human_created(macro.created))
-        when.setFixedWidth(COLS["time"])
-        when.setToolTip(str(macro.created))
-        when.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
-        )
-
-        ev = QLabel(f"{len(macro.events)}")
-        ev.setFixedWidth(COLS["events"])
-        ev.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        ev.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
-        )
+        self.hot = QLabel(bind.label if bind else "")
+        self.hot.setAlignment(Qt.AlignCenter)
+        if bind:
+            self.hot.setStyleSheet(
+                f"color:{theme.TEXT}; background:{theme.INSET};"
+                f"border:1px solid {theme.LINE}; border-radius:8px;"
+                "font-size:11px; font-weight:600; padding:3px 9px;"
+            )
+        self.hot.setVisible(bool(bind))
+        h.addWidget(self.hot)
 
         self.btn_play = QPushButton(i18n.t("回放"))
         self.btn_play.setCursor(Qt.PointingHandCursor)
-        self.btn_play.setFixedSize(46, 24)
+        self.btn_play.setFixedSize(56, 30)
         self.btn_play.clicked.connect(lambda: self.play_clicked.emit(macro))
 
-        # 暂停/续接走同一个按钮（回放 → 暂停 → 继续），彻底停止单独一个按钮，
-        # 否则暂停态就没有「停」的入口了。只在发声/暂停时显示。
+        # 暂停/续接走同一个按钮（回放 → 暂停 → 继续），彻底停止单独一个按钮。
         self.btn_stop = QPushButton(i18n.t("停止"))
         self.btn_stop.setCursor(Qt.PointingHandCursor)
-        self.btn_stop.setFixedSize(34, 24)
+        self.btn_stop.setFixedSize(46, 30)
         self.btn_stop.clicked.connect(lambda: self.stop_clicked.emit(macro))
         self.btn_stop.setVisible(False)
         self._style_play(False)
 
         edit = QPushButton(i18n.t("编辑"))
         edit.setCursor(Qt.PointingHandCursor)
-        edit.setFixedSize(46, 24)
+        edit.setFixedSize(40, 30)
         edit.setStyleSheet(
-            f"QPushButton{{background:{theme.HOVER}; border:none; border-radius:7px;"
-            f"color:{theme.TEXT2}; font-size:12px;}}"
-            f"QPushButton:hover{{color:{theme.TEXT};}}"
+            f"QPushButton{{background:transparent; border:none; border-radius:10px;"
+            f"color:{theme.TEXT3}; font-size:12px; padding:0;}}"
+            f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
         )
         edit.clicked.connect(lambda: self.edit_clicked.emit(macro))
 
         delete = QPushButton("×")
         delete.setCursor(Qt.PointingHandCursor)
-        delete.setFixedSize(22, 22)
+        delete.setFixedSize(26, 26)
+        delete.setToolTip(i18n.t("删除"))
         delete.setStyleSheet(
             f"QPushButton{{background:transparent; border:none; color:{theme.TEXT3};"
-            "font-size:14px;}"
-            f"QPushButton:hover{{color:{theme.DANGER};}}"
+            "font-size:15px; padding:0;}"
+            f"QPushButton:hover{{color:{theme.DANGER}; background:{theme.DANGER_SOFT};}}"
         )
         delete.clicked.connect(lambda: self.delete_clicked.emit(macro))
 
-        actions = QWidget()
-        ab = QHBoxLayout(actions)
-        ab.setContentsMargins(0, 0, 0, 0)
-        ab.setSpacing(8)
-        ab.addStretch(1)
-        ab.addWidget(self.btn_play)
-        ab.addWidget(self.btn_stop)
-        ab.addWidget(edit)
-        ab.addWidget(delete)
-        actions.setFixedWidth(COLS["act"])
+        h.addWidget(self.btn_play)
+        h.addWidget(self.btn_stop)
+        h.addWidget(edit)
+        h.addWidget(delete)
 
-        h.addWidget(name, 1)
-        h.addWidget(hot)
-        h.addWidget(app)
-        h.addWidget(dur)
-        h.addWidget(when)
-        h.addWidget(ev)
-        h.addWidget(actions)
-
-    # ------------------------------------------------------------------
     def macro(self) -> macros.Macro:
         return self._macro
 
     def _style_play(self, playing: bool) -> None:
         self.btn_stop.setVisible(playing or self._paused)
         if self._paused:
-            # 暂停态：主按钮变「继续」，从断点接着放；停止走旁边独立按钮
             self.btn_play.setText(i18n.t("继续"))
             self.btn_play.setStyleSheet(
-                f"QPushButton{{background:{theme.ACCENT}; border:none; border-radius:7px;"
-                f"color:{theme.ON_ACCENT}; font-size:12px; font-weight:600;}}"
+                f"QPushButton{{background:{theme.TEXT}; border:none; border-radius:15px;"
+                f"color:{theme.BG}; font-size:12px; font-weight:600; padding:0;}}"
             )
         elif playing:
             self.btn_play.setText(i18n.t("暂停"))
             self.btn_play.setStyleSheet(
-                f"QPushButton{{background:{theme.ACCENT_SOFT}; border:none;"
-                f"border-radius:7px; color:{theme.ACCENT}; font-size:12px;}}"
+                f"QPushButton{{background:{theme.INSET}; border:none; border-radius:15px;"
+                f"color:{theme.TEXT}; font-size:12px; padding:0;}}"
             )
             self.btn_stop.setStyleSheet(
-                f"QPushButton{{background:{theme.DANGER_SOFT}; border:none;"
-                f"border-radius:7px; color:{theme.DANGER}; font-size:11px;}}"
+                f"QPushButton{{background:transparent; border:1px solid {theme.DANGER};"
+                f"border-radius:15px; color:{theme.DANGER}; font-size:12px; padding:0;}}"
             )
         elif self._pick_mode:
             # 选择模式下这个按钮只是"把它带过去"，叫「回放」会让人以为点了就跑
             self.btn_play.setText(i18n.t("选择"))
             self.btn_play.setStyleSheet(
-                f"QPushButton{{background:{theme.ACCENT}; border:none; border-radius:7px;"
-                f"color:{theme.ON_ACCENT}; font-size:12px; font-weight:600;}}"
+                f"QPushButton{{background:{theme.TEXT}; border:none; border-radius:15px;"
+                f"color:{theme.BG}; font-size:12px; font-weight:600; padding:0;}}"
             )
         else:
             self.btn_play.setText(i18n.t("回放"))
             self.btn_play.setStyleSheet(
-                f"QPushButton{{background:{theme.HOVER}; border:none; border-radius:7px;"
-                f"color:{theme.TEXT2}; font-size:12px;}}"
-                f"QPushButton:hover{{background:{theme.ACCENT_SOFT}; color:{theme.ACCENT};}}"
+                f"QPushButton{{background:{theme.INSET}; border:none; border-radius:15px;"
+                f"color:{theme.TEXT}; font-size:12px; padding:0;}}"
+                f"QPushButton:hover{{background:{theme.TEXT}; color:{theme.BG};}}"
             )
 
     def set_pick_mode(self, on: bool) -> None:
@@ -526,21 +505,20 @@ class MacroRow(QFrame):
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self._playing:
             p.setBrush(theme.qc(theme.DANGER_SOFT))
-            p.setPen(QPen(theme.with_alpha(theme.DANGER, 130), 1))
-        elif self._selected or self._flash:
-            alpha = 34 if self._flash else 26
-            p.setBrush(theme.with_alpha(theme.ACCENT, alpha))
+            p.setPen(QPen(theme.with_alpha(theme.DANGER, 120), 1))
+        elif self._flash:
+            p.setBrush(theme.qc(theme.ACCENT_SOFT))
             p.setPen(QPen(theme.qc(theme.ACCENT), 1))
+        elif self._selected:
+            p.setBrush(theme.qc(theme.INSET))
+            p.setPen(QPen(theme.with_alpha(theme.TEXT, 46), 1))
         else:
             p.setBrush(theme.qc(theme.HOVER))
             p.setPen(Qt.NoPen)
-        p.drawRoundedRect(rect, 10, 10)
+        p.drawRoundedRect(rect, 14, 14)
         p.end()
 
 
-# ----------------------------------------------------------------------------
-# 页面
-# ----------------------------------------------------------------------------
 class ScriptsPage(QWidget):
     script_picked = Signal(object)       # 选择模式下确认了一条
     pick_cancelled = Signal()
@@ -571,7 +549,7 @@ class ScriptsPage(QWidget):
         self._pause_mid: str | None = None
         self._last_opts: dict = {}
         self._pick = False
-        self._sort = "最近"
+        self._sort = "recent"
         self._query = ""
         self._toast_widget = None
         # 录制/回放/停止/统一触发/连点器占用的键，由主窗同步进来
@@ -581,16 +559,18 @@ class ScriptsPage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(14)
 
-        card = Card("录制库", "共 0 条 · 本地保存")
+        card = Card("全部脚本", "共 0 条 · 本地保存")
         self.card = card
         body = card.body()
         body.setSpacing(8)
 
         # ---------------- 工具条 ----------------
         bar = QWidget()
-        bh = QHBoxLayout(bar)
+        self._bar_grid = QGridLayout(bar)
+        bh = self._bar_grid
         bh.setContentsMargins(0, 0, 0, 2)
-        bh.setSpacing(8)
+        bh.setHorizontalSpacing(8)
+        bh.setVerticalSpacing(8)
 
         self.search = QLineEdit()
         self.search.setObjectName("Search")
@@ -615,11 +595,16 @@ class ScriptsPage(QWidget):
         self.btn_folder = self._tool("文件夹", "folder")
         self.btn_folder.clicked.connect(self._open_folder)
 
-        bh.addWidget(self.search, 1)
-        bh.addWidget(self.sort_chips)
-        bh.addWidget(self.btn_import)
-        bh.addWidget(self.btn_export)
-        bh.addWidget(self.btn_folder)
+        self.check_all = QCheckBox(i18n.t("全选"))
+        self.check_all.setToolTip(i18n.t("全选 / 取消全选（只对当前筛选结果生效）"))
+        self.check_all.setStyleSheet(
+            _check_style() + f"QCheckBox{{color:{theme.TEXT3}; font-size:12px;}}")
+        self.check_all.setTristate(True)
+        self.check_all.clicked.connect(self._on_check_all)
+        self._toolbar_widgets = (self.check_all, self.search, self.sort_chips,
+                                 self.btn_import, self.btn_export, self.btn_folder)
+        self._toolbar_narrow = None
+        self._reflow_toolbar(False)
         body.addWidget(bar)
 
         # ---------------- 选择模式提示 ----------------
@@ -686,39 +671,11 @@ class ScriptsPage(QWidget):
         self.batch_bar.hide()
         body.addWidget(self.batch_bar)
 
-        # ---------------- 表头 ----------------
-        head = QWidget()
-        self.head_row = head
-        hh = QHBoxLayout(head)
-        hh.setContentsMargins(12, 0, 10, 4)
-        hh.setSpacing(8)
-        self.check_all = QCheckBox()
-        self.check_all.setFixedWidth(22)
-        self.check_all.setToolTip(i18n.t("全选 / 取消全选（只对当前筛选结果生效）"))
-        self.check_all.setStyleSheet(_check_style())
-        self.check_all.setTristate(True)
-        self.check_all.clicked.connect(self._on_check_all)
-        hh.addWidget(self.check_all)
-        for text, width, align in (
-            ("名称", 0, Qt.AlignLeft),
-            ("热键", COLS["hot"], Qt.AlignCenter),
-            ("应用", COLS["app"], Qt.AlignLeft),
-            ("时长", COLS["dur"], Qt.AlignLeft),
-            ("时间", COLS["time"], Qt.AlignLeft),
-            ("事件", COLS["events"], Qt.AlignRight),
-            ("操作", COLS["act"], Qt.AlignRight),
-        ):
-            lab = QLabel(text)
-            lab.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
-            lab.setAlignment(align | Qt.AlignVCenter)
-            if width:
-                lab.setFixedWidth(width)
-                hh.addWidget(lab)
-            else:
-                hh.addWidget(lab, 1)
-        body.addWidget(head)
+        # 表头并入工具条（全选在左）；列信息写进每行的第二行，不再占一整条表头。
+        self.head_row = QWidget(self)
+        self.head_row.hide()
         self.head_line = hline()
-        body.addWidget(self.head_line)
+        self.head_line.hide()
 
         # ---------------- 列表 ----------------
         self.scroll = QScrollArea()
@@ -739,10 +696,44 @@ class ScriptsPage(QWidget):
         root.addWidget(card, 1)
         self.reload()
 
+    def _reflow_toolbar(self, narrow: bool) -> None:
+        """宽屏一行排开，窄屏把搜索独占一行、其余操作落到第二行。"""
+        if narrow == self._toolbar_narrow or not hasattr(self, "_bar_grid"):
+            return
+        self._toolbar_narrow = narrow
+        grid = self._bar_grid
+        widgets = self._toolbar_widgets
+        for w in widgets:
+            grid.removeWidget(w)
+        for c in range(7):
+            grid.setColumnStretch(c, 0)
+        check, search, sort, imp, exp, folder = widgets
+        if narrow:
+            grid.addWidget(check, 0, 0)
+            grid.addWidget(search, 0, 1, 1, 6)
+            grid.addWidget(sort, 1, 0, 1, 3)
+            grid.addWidget(imp, 1, 3)
+            grid.addWidget(exp, 1, 4)
+            grid.addWidget(folder, 1, 5)
+            grid.setColumnStretch(6, 1)
+        else:
+            grid.addWidget(check, 0, 0)
+            grid.addWidget(search, 0, 1)
+            grid.addWidget(sort, 0, 2)
+            grid.addWidget(imp, 0, 3)
+            grid.addWidget(exp, 0, 4)
+            grid.addWidget(folder, 0, 5)
+            grid.setColumnStretch(1, 1)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._reflow_toolbar(self.width() < 900)
+
     # ------------------------------------------------------------------
     @staticmethod
     def _tool(text: str, icon_name: str) -> QPushButton:
         b = action_button(text, icon_name, "ghost")
+        b.setProperty("compact", True)
         b.setFixedHeight(34)
         return b
 
@@ -844,7 +835,11 @@ class ScriptsPage(QWidget):
         self.reload()
 
     def _on_sort(self, name: str) -> None:
-        self._sort = name
+        # 用索引取排序键，不能用按钮文字：英文模式下 ChipRow 的文字会被
+        # 翻译成 Recent / Name / Duration，拿英文去比中文字面量永远不命中。
+        keys = ("recent", "name", "duration")
+        idx = self.sort_chips._group.checkedId()
+        self._sort = keys[idx] if 0 <= idx < len(keys) else "recent"
         self.reload()
 
     def _items(self) -> list[macros.Macro]:
@@ -854,9 +849,9 @@ class ScriptsPage(QWidget):
                 m for m in items
                 if self._query in m.name.casefold() or self._query in m.app.casefold()
             ]
-        if self._sort == "名称":
+        if self._sort == "name":
             items.sort(key=lambda m: m.name.casefold())
-        elif self._sort == "时长":
+        elif self._sort == "duration":
             items.sort(key=lambda m: m.duration, reverse=True)
         return items
 
@@ -894,8 +889,6 @@ class ScriptsPage(QWidget):
 
         if not items:
             self.list_layout.insertWidget(0, self._build_empty(), 1)
-        self.head_row.setVisible(bool(items))
-        self.head_line.setVisible(bool(items))
         self._sync_after_reload(items)
 
     def _sync_after_reload(self, items: list) -> None:
@@ -1004,16 +997,16 @@ class ScriptsPage(QWidget):
         v.setSpacing(9)
         v.addStretch(1)
 
-        ico = QLabel("🎬")
+        ico = QLabel()
         ico.setAlignment(Qt.AlignHCenter)
-        ico.setStyleSheet(
-            'font-family:"Segoe UI Emoji"; font-size:30px; background:transparent;'
-        )
+        ico.setPixmap(icons.make_pixmap("library", theme.TEXT3, 30))
+        ico.setStyleSheet("background:transparent;")
         # 空状态是运行时按搜索词现拼的，控件树遍历翻不到（时机不固定），
         # 这里直接取译文。
         title = QLabel(i18n.t("没有匹配的脚本" if self._query else "还没有录制"))
         title.setAlignment(Qt.AlignHCenter)
-        title.setStyleSheet(f"color:{theme.TEXT2}; font-size:13px;")
+        title.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:14px; font-weight:600;")
 
         desc = QLabel(i18n.t(
             "换个关键词，或者清空搜索框" if self._query

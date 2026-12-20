@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QFileInfo, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
+    QAbstractItemView, QBoxLayout, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QListView,
     QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -22,7 +22,7 @@ from ..core import thumb, wallpaper
 from ..widgets import Card, LineTabs, NumberBox, Segmented, SliderRow, Switch, hline
 from ._common import switch_row
 
-TABS = [("▤", "壁纸库"), ("◑", "外观"), ("✦", "效果"), ("⚙", "高级")]
+TABS = ["壁纸库", "外观", "效果", "高级"]
 
 WE_TYPE_LABELS = {
     "video": "视频", "scene": "场景", "picture": "图片", "web": "网页",
@@ -50,7 +50,7 @@ def _action_button(text: str, slot, tip: str = "", variant: str = "ghost",
     b.setProperty("variant", variant)
     b.setProperty("compact", True)
     b.setFixedHeight(30)
-    b.setMinimumWidth(width)
+    b.setMinimumWidth(max(width, b.sizeHint().width() + 6))
     b.setToolTip(tip or text.replace("＋", "添加").replace("✕", "移除"))
     b.clicked.connect(slot)
     return b
@@ -62,17 +62,18 @@ def _grid_list(widget: QListWidget) -> None:
     widget.setResizeMode(QListView.Adjust)
     widget.setMovement(QListView.Static)
     widget.setWrapping(True)
-    widget.setSpacing(12)
-    widget.setIconSize(QSize(150, 88))
-    widget.setGridSize(QSize(168, 132))
+    widget.setSpacing(10)
+    widget.setIconSize(QSize(158, 92))
+    widget.setGridSize(QSize(178, 132))
     widget.setUniformItemSizes(True)
-    widget.setWordWrap(True)
+    widget.setWordWrap(False)
     widget.setTextElideMode(Qt.ElideRight)
     widget.setSelectionMode(QAbstractItemView.SingleSelection)
     widget.setStyleSheet(
-        f"QListWidget::item{{padding:4px; border-radius:10px;}}"
-        f"QListWidget::item:hover{{background:{theme.HOVER};}}"
-        f"QListWidget::item:selected{{background:{theme.ACCENT_SOFT};"
+        "QListWidget{background:transparent; border:none; outline:none;}"
+        f"QListWidget::item{{padding:5px; border-radius:12px; color:{theme.TEXT2};}}"
+        f"QListWidget::item:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
+        f"QListWidget::item:selected{{background:{theme.INSET};"
         f"color:{theme.TEXT}; border:1px solid {theme.LINE2};}}")
 
 
@@ -95,9 +96,39 @@ class WallpaperSettings(QWidget):
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
-        self.tabs = LineTabs(TABS, spacing=18, parent=self)
+        self.tabs = LineTabs(TABS, spacing=28, parent=self)
         head.addWidget(self.tabs)
         root.addLayout(head)
+
+        # 顶部常驻控制条：启用 / 暂停 / 清除 / 预设。原先它在四个内页签的
+        # 滚动区下面，用户要滚到底才能看见「启用壁纸」。
+        bar = QFrame()
+        bar.setObjectName("WallpaperBar")
+        bar.setAttribute(Qt.WA_StyledBackground, True)
+        bar.setStyleSheet(
+            f"QFrame#WallpaperBar{{background:{theme.CARD2}; border:1px solid {theme.LINE};"
+            "border-radius:16px;}")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(18, 10, 12, 10)
+        row.setSpacing(8)
+        self.sw_enable = Switch(bool(self._cfg.get("enabled")))
+        self.sw_enable.toggled.connect(self._on_enable)
+        lbl_enable = QLabel("启用壁纸")
+        lbl_enable.setStyleSheet(
+            f"color:{theme.TEXT}; font-size:12px; font-weight:600; background:transparent;")
+        row.addWidget(lbl_enable)
+        row.addWidget(self.sw_enable)
+        row.addSpacing(8)
+        self.btn_play = _action_button("暂停", self._on_play, "暂停 / 继续播放", width=70)
+        row.addWidget(self.btn_play)
+        btn_clear = _action_button("清除当前", self._on_clear, "关闭壁纸并清空当前选择", width=88)
+        row.addWidget(btn_clear)
+        row.addStretch(1)
+        self._btn_export = _action_button("导出预设", self._on_export, "把当前设置存成 JSON", width=88)
+        row.addWidget(self._btn_export)
+        self._btn_import = _action_button("导入预设", self._on_import, "从 JSON 恢复设置", width=88)
+        row.addWidget(self._btn_import)
+        root.addWidget(bar)
 
         self.stack = QStackedWidget()
         for maker in (self._tab_library, self._tab_appearance, self._tab_effects,
@@ -105,11 +136,12 @@ class WallpaperSettings(QWidget):
             self.stack.addWidget(self._scroll(maker()))
         root.addWidget(self.stack, 1)
         self.tabs.changed.connect(self.stack.setCurrentIndex)
+        self._lib_narrow = None
+        self._apply_lib_layout(self.width() < 920)
 
-        # 设置页自己钉死卡片底色：壁纸再亮，正文也不该被花纹吃掉。
-        # 壁纸仍然透过 Root / 卡片间隙可见，只是不在文字底下抢对比度。
+        # 壁纸再亮，正文也不该被花纹吃掉；让卡片保持近乎实底。
         card_bg = theme.qc(theme.CARD)
-        card_bg.setAlpha(232)
+        card_bg.setAlpha(238)
         card_qss = (
             f"QFrame#Card{{background:{card_bg.name(QColor.NameFormat.HexArgb)};"
             f"border:1px solid {theme.LINE};border-radius:{theme.R_CARD}px;}}")
@@ -117,31 +149,20 @@ class WallpaperSettings(QWidget):
             if card.objectName() == "Card":
                 card.setStyleSheet(card_qss)
 
-        # 底部：全局开关 + 播放控制 + 预设
-        bar = Card("")
-        bar.setStyleSheet(
-            f"QFrame#Card{{background:{theme.CARD2}; border:1px solid {theme.LINE};"
-            f"border-radius:12px;}}")
-        b = bar.body()
-        b.setContentsMargins(14, 10, 14, 10)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.sw_enable = Switch(bool(self._cfg.get("enabled")))
-        self.sw_enable.toggled.connect(self._on_enable)
-        row.addWidget(QLabel("启用壁纸"))
-        row.addWidget(self.sw_enable)
-        row.addSpacing(8)
-        self.btn_play = _action_button("⏸ 暂停", self._on_play, "暂停 / 继续播放")
-        row.addWidget(self.btn_play)
-        btn_clear = _action_button("⌫ 清除当前", self._on_clear, "关闭壁纸并清空当前选择")
-        row.addWidget(btn_clear)
-        row.addStretch(1)
-        btn_export = _action_button("↥ 导出预设", self._on_export, "把当前设置存成 JSON")
-        row.addWidget(btn_export)
-        btn_import = _action_button("↧ 导入预设", self._on_import, "从 JSON 恢复设置")
-        row.addWidget(btn_import)
-        b.addLayout(row)
-        root.addWidget(bar)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_lib_layout(self.width() < 920)
+
+    def _apply_lib_layout(self, narrow: bool) -> None:
+        pair = getattr(self, "_lib_pair", None)
+        if pair is None or narrow == getattr(self, "_lib_narrow", None):
+            return
+        self._lib_narrow = narrow
+        pair.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+        # 窄屏把预设按钮收成两字，别把顶部控制条撑出右边界
+        if hasattr(self, "_btn_export"):
+            self._btn_export.setText(i18n.t("导出" if narrow else "导出预设"))
+            self._btn_import.setText(i18n.t("导入" if narrow else "导入预设"))
 
     # ------------------------------------------------------------------
     # 页签构造
@@ -162,41 +183,26 @@ class WallpaperSettings(QWidget):
 
     def _tab_library(self) -> QWidget:
         w, v = self._page()
-        src = QLabel()
-        src.setObjectName("WallpaperSource")
-        self.lb_source = src
-        src.setText(
-            f'功能与设置结构移植自 <a href="https://github.com/elysia395/dsh-wallpaper-engine" '
-            f'style="color:{theme.ACCENT};">github.com/elysia395/dsh-wallpaper-engine</a>'
-            f' · 本机 Python / PySide6 实现')
-        src.setOpenExternalLinks(True)
-        src.setTextInteractionFlags(Qt.TextBrowserInteraction)
-        src.setToolTip(i18n.t("点击打开原项目仓库"))
-        src.setAttribute(Qt.WA_StyledBackground, True)
-        src.setStyleSheet(
-            f"QLabel#WallpaperSource{{color:{theme.TEXT3}; font-size:10px;"
-            f"background:rgba(0,0,0,150); border-radius:6px; padding:4px 8px;}}")
-        v.addWidget(src)
 
         card = Card("壁纸库", "图片 / GIF / 视频只存在本机，不会上传")
         b = card.body()
         self.list_wall = QListWidget()
-        self.list_wall.setFixedHeight(260)
+        self.list_wall.setFixedHeight(286)
         _grid_list(self.list_wall)
         self.list_wall.itemDoubleClicked.connect(self._on_pick)
         b.addWidget(self.list_wall)
         self.lb_lib_info = QLabel("")
-        self.lb_lib_info.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+        self.lb_lib_info.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
         b.addWidget(self.lb_lib_info)
         row = QGridLayout()
         row.setSpacing(8)
         for i, (text, slot, tip) in enumerate((
-            ("＋ 添加文件", self._on_add_files, "从本机选择图片 / GIF / 视频"),
-            ("＋ 添加文件夹", self._on_add_dir, "扫描文件夹并批量加入"),
-            ("✓ 设为当前", self._on_pick, "把选中的壁纸应用到底层"),
-            ("◐ 隐藏", self._on_hide, "从列表隐藏，原文件不动"),
-            ("↺ 恢复隐藏", self._on_restore, "恢复一个被隐藏的壁纸"),
-            ("✕ 移除", self._on_remove, "从库中移除，原文件不动"),
+            ("添加文件", self._on_add_files, "从本机选择图片 / GIF / 视频"),
+            ("添加文件夹", self._on_add_dir, "扫描文件夹并批量加入"),
+            ("设为当前", self._on_pick, "把选中的壁纸应用到底层"),
+            ("隐藏", self._on_hide, "从列表隐藏，原文件不动"),
+            ("恢复隐藏", self._on_restore, "恢复一个被隐藏的壁纸"),
+            ("移除", self._on_remove, "从库中移除，原文件不动"),
         )):
             row.addWidget(_action_button(text, slot, tip), i // 3, i % 3)
         b.addLayout(row)
@@ -205,37 +211,35 @@ class WallpaperSettings(QWidget):
         wb = we.body()
         wr = QHBoxLayout()
         wr.setSpacing(8)
-        btn_scan = _action_button("⌕ 扫描本机", self._on_scan_we,
-                                  "自动找 Steam 创意工坊与 WE 项目", width=104)
-        wr.addWidget(btn_scan)
-        btn_dir = _action_button("⋯ 指定目录", self._on_we_root,
-                                 "手动指定项目 / 工坊 / Steam 目录", width=104)
-        wr.addWidget(btn_dir)
-        btn_we_add = _action_button("＋ 加入壁纸库", self._on_add_we,
-                                    "把选中的本机壁纸加入下方壁纸库", width=116)
-        wr.addWidget(btn_we_add)
+        wr.addWidget(_action_button("扫描本机", self._on_scan_we,
+                                    "自动找 Steam 创意工坊与 WE 项目", width=88))
+        wr.addWidget(_action_button("指定目录", self._on_we_root,
+                                    "手动指定项目 / 工坊 / Steam 目录", width=88))
+        wr.addWidget(_action_button("加入壁纸库", self._on_add_we,
+                                    "把选中的本机壁纸加入壁纸库", width=100))
         wr.addStretch(1)
         wb.addLayout(wr)
         self.list_we = QListWidget()
-        self.list_we.setFixedHeight(260)
+        self.list_we.setFixedHeight(286)
         _grid_list(self.list_we)
         self.list_we.itemDoubleClicked.connect(self._on_add_we)
         self.list_we.itemSelectionChanged.connect(self._on_we_selection)
         wb.addWidget(self.list_we)
         self.lb_we = QLabel("还没扫描。点「扫描本机」找已安装的壁纸。")
-        self.lb_we.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+        self.lb_we.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
         self.lb_we.setWordWrap(True)
         wb.addWidget(self.lb_we)
         self.lb_we_sel = QLabel("选中一张壁纸，这里显示完整名称与来源")
-        self.lb_we_sel.setStyleSheet(f"color:{theme.TEXT2}; font-size:11px;")
+        self.lb_we_sel.setStyleSheet(f"color:{theme.TEXT2}; font-size:12px;")
         self.lb_we_sel.setWordWrap(True)
         wb.addWidget(self.lb_we_sel)
 
-        # 左右双栏：本机识别的结果和当前壁纸库并排看，少一次上下滚动
-        pair = QHBoxLayout()
-        pair.setSpacing(12)
+        # 左右双栏：本机识别结果和当前壁纸库并排；窄屏自动改上下
+        pair = QBoxLayout(QBoxLayout.LeftToRight)
+        pair.setSpacing(14)
         pair.addWidget(card, 1)
         pair.addWidget(we, 1)
+        self._lib_pair = pair
         v.addLayout(pair)
 
         rot = Card("自动轮播", "按间隔顺序切换；只有一张时不转")
@@ -257,6 +261,22 @@ class WallpaperSettings(QWidget):
         self.sw_seed.toggled.connect(lambda on: self._set("rotationSeeded", on))
         rb.addWidget(wr2)
         v.addWidget(rot)
+
+        # 来源说明不再是一条压在页面顶上的深色横幅，收到页尾变成一行小字
+        src = QLabel()
+        src.setObjectName("WallpaperSource")
+        self.lb_source = src
+        src.setText(
+            f'功能与设置结构移植自 <a href="https://github.com/elysia395/dsh-wallpaper-engine" '
+            f'style="color:{theme.TEXT2};">dsh-wallpaper-engine</a>'
+            f' · 本机 Python / PySide6 实现')
+        src.setOpenExternalLinks(True)
+        src.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        src.setToolTip(i18n.t("点击打开原项目仓库"))
+        src.setStyleSheet(
+            f"QLabel#WallpaperSource{{color:{theme.TEXT3}; font-size:11px;"
+            "background:transparent; padding:2px 4px;}")
+        v.addWidget(src)
         self._refresh_library()
         return w
 
@@ -406,14 +426,16 @@ class WallpaperSettings(QWidget):
         box = QVBoxLayout()
         box.setSpacing(2)
         t = QLabel(title)
-        t.setStyleSheet(f"color:{theme.TEXT}; font-size:12px;")
+        t.setStyleSheet(f"color:{theme.TEXT}; font-size:13px; font-weight:500;")
         box.addWidget(t)
         if hint:
             d = QLabel(hint)
-            d.setStyleSheet(f"color:{theme.TEXT3}; font-size:10px;")
+            d.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
+            d.setWordWrap(True)
+            d.setMinimumWidth(0)
             box.addWidget(d)
         h.addLayout(box, 1)
-        right.setFixedWidth(max(200, right.width()))
+        right.setFixedWidth(max(224, right.sizeHint().width()))
         h.addWidget(right)
         return w
 

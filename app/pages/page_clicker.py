@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-    QVBoxLayout, QWidget,
+    QBoxLayout, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .. import config, i18n, theme
+from .. import config, i18n, icons, theme
 from ..core import hotkeys, power, unified
 from ..core.clicker import ClickConfig, ClickerEngine, TriggerWatcher
 from ..core.keys import DEFAULT_OUTPUT, DEFAULT_TRIGGER, KeyBind
@@ -56,6 +56,8 @@ class IntervalField(QWidget):
 
         # 点击间隔最低 0.1ms；宏录制那边的 ms 参数允许 0
         self.num = NumberBox(max(0.1, float(ms)), "ms", 0.1, 600000, 0.1, 1)
+        # 单位由右边的 ms/秒 分段控件表达，数值框里不再重复显示「ms」
+        self.num._unit_label.hide()
         self.unit = Segmented(["ms", "秒"], 0)
         self.unit.setFixedWidth(96)
 
@@ -148,6 +150,10 @@ class CoordRow(QFrame):
         self._restyle()
 
     def _restyle(self) -> None:
+        lay = self.layout()
+        if lay is not None:
+            # 激活态多了 3px 左边框，把左边距扣掉 3px，文字不跟着右移
+            lay.setContentsMargins(7 if self._active else 10, 0, 6, 0)
         if self._active:
             self.setStyleSheet(
                 f"QFrame#CoordRow{{background:{theme.ACCENT_SOFT}; border:none;"
@@ -210,8 +216,19 @@ class ClickerPage(ResponsivePage):
         self._last_click = 0
         self._last_elapsed = 0.0
 
-        self._make_root()
-        self.set_columns(self._build_engine(), self._build_side(), 104, 100)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        self._root = root
+        root.addWidget(self._build_hero())
+
+        cols = QBoxLayout(QBoxLayout.LeftToRight)
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(16)
+        cols.addWidget(self._build_engine(), 104)
+        cols.addWidget(self._build_side(), 100)
+        root.addLayout(cols, 1)
+        self._cols = cols
 
         self.engine.started.connect(self._on_engine_started)
         self.engine.stopped.connect(self._on_engine_stopped)
@@ -257,7 +274,8 @@ class ClickerPage(ResponsivePage):
     # ------------------------------------------------------------------
     # 左栏：节奏参数
     # ------------------------------------------------------------------
-    def _build_engine(self) -> QWidget:
+    def _build_hero(self) -> QWidget:
+        """顶部主卡：一眼看到「现在点没点」和「一键开始」——这一页的第一问题。"""
         card = Card("点击引擎", "未运行")
         self.card_left = card
         body = card.body()
@@ -265,8 +283,8 @@ class ClickerPage(ResponsivePage):
 
         hero = QWidget()
         hh = QHBoxLayout(hero)
-        hh.setContentsMargins(0, 6, 0, 12)
-        hh.setSpacing(22)
+        hh.setContentsMargins(0, 2, 0, 0)
+        hh.setSpacing(24)
 
         self.power = PowerButton()
         self.power.clicked.connect(self.toggle)
@@ -277,19 +295,20 @@ class ClickerPage(ResponsivePage):
 
         self.state_label = QLabel("已就绪")
         self.state_label.setStyleSheet(
-            f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:30px;"
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
+            "font-size:34px; font-weight:600; letter-spacing:0.5px;"
         )
         self.hint_label = QLabel("")
         self.hint_label.setTextFormat(Qt.RichText)
-        self.hint_label.setStyleSheet(f"font-size:12px; color:{theme.TEXT3};")
-        # 摘要文字会随选项变长，不能让它把卡片最小宽度撑大，
-        # 否则每次切换节奏都会把两栏的分割线推来推去
+        self.hint_label.setStyleSheet(f"font-size:13px; color:{theme.TEXT2};")
+        # 摘要文字会随选项变长，不能让它把卡片最小宽度撑大
         self.hint_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.hint_label.setWordWrap(True)
         self.hint_label.setMinimumWidth(0)
 
         stats = QHBoxLayout()
-        stats.setContentsMargins(0, 12, 0, 0)
-        stats.setSpacing(24)
+        stats.setContentsMargins(0, 14, 0, 0)
+        stats.setSpacing(34)
         self.st_clicks = Stat("0", "已点击")
         self.st_rate = Stat("—", "实际频率")
         self.st_time = Stat("0.0s", "运行时长", theme.TEXT2)
@@ -301,10 +320,65 @@ class ClickerPage(ResponsivePage):
         info.addWidget(self.hint_label)
         info.addLayout(stats)
 
+        acts = QVBoxLayout()
+        acts.setContentsMargins(0, 0, 0, 0)
+        acts.setSpacing(8)
+        acts.addWidget(QWidget(), 1)
+
+        self.btn_start = QPushButton("开始连点")
+        self.btn_start.setProperty("variant", "primary")
+        self.btn_start.setCursor(Qt.PointingHandCursor)
+        self.btn_start.setFixedHeight(46)
+        self.btn_start.setMinimumWidth(152)
+        self.btn_start.clicked.connect(self.start)
+
+        self.btn_stop = QPushButton("停止")
+        self.btn_stop.setProperty("variant", "danger")
+        self.btn_stop.setCursor(Qt.PointingHandCursor)
+        self.btn_stop.setFixedHeight(40)
+        self.btn_stop.setMinimumWidth(152)
+        self.btn_stop.clicked.connect(self.stop)
+
+        acts.addWidget(self.btn_start)
+        acts.addWidget(self.btn_stop)
+
         hh.addWidget(self.power)
         hh.addLayout(info, 1)
+        hh.addLayout(acts)
         body.addWidget(hero)
-        body.addWidget(hline())
+        return card
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        cols = getattr(self, "_cols", None)
+        if cols is None:
+            return
+        width = self.width()
+        narrow = self._narrow
+        if narrow is None:
+            narrow = width < self.NARROW_AT
+        elif narrow and width > self.WIDE_AT:
+            narrow = False
+        elif not narrow and width < self.NARROW_AT:
+            narrow = True
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        if narrow:
+            cols.setDirection(QBoxLayout.TopToBottom)
+            cols.setStretch(0, 0)
+            cols.setStretch(1, 0)
+        else:
+            cols.setDirection(QBoxLayout.LeftToRight)
+            cols.setStretch(0, 104)
+            cols.setStretch(1, 100)
+
+    def _build_engine(self) -> QWidget:
+        """节奏参数卡：间隔、节奏曲线、次数、延迟。"""
+        card = Card("节奏参数")
+        self.card_params = card
+        body = card.body()
+        body.setSpacing(0)
 
         self.interval = IntervalField(_num(self._cfg, "interval_ms", 50, 1, 600000))
         body.addWidget(ruled(form_row("点击间隔", self.interval)))
@@ -342,17 +416,11 @@ class ClickerPage(ResponsivePage):
         self.delay = NumberBox(_num(self._cfg, "delay_ms", 300, 0, 60000), "ms",
                                minimum=0, maximum=60000, step=100)
         body.addWidget(form_row("启动延迟", self.delay, hint="留出挪开手的时间"))
-
-        body.addSpacing(6)
-        body.addWidget(self._build_tips(), 1)
-        body.addSpacing(6)
-        body.addWidget(hline())
-        body.addWidget(self._build_actions())
         return card
 
     def _build_tips(self) -> QWidget:
         panel = Block("使用提示")
-        panel.setMaximumHeight(86)
+        panel.setMaximumHeight(96)
         v = panel.body()
         v.setSpacing(6)
         # 只留两条最容易被忽略的：侧键也能绑、Esc 随时能停
@@ -360,7 +428,7 @@ class ClickerPage(ResponsivePage):
             "点「绑定」后按任意键或鼠标侧键，侧键同样能绑",
             "Esc 是全局急停，任何时候都能立刻停下",
         ):
-            t = QLabel(f'<span style="color:{theme.TEXT3};">·</span>&nbsp;&nbsp;{text}')
+            t = QLabel(f'<span style="color:{theme.ACCENT};">·</span>&nbsp;&nbsp;{text}')
             t.setTextFormat(Qt.RichText)
             t.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
             t.setWordWrap(True)
@@ -461,6 +529,7 @@ class ClickerPage(ResponsivePage):
         pb.addWidget(self.btn_pick)
 
         v.addWidget(trig)
+        v.addWidget(self._build_tips())
         v.addWidget(presets, 1)
         return box
 
@@ -497,16 +566,15 @@ class ClickerPage(ResponsivePage):
             box = QWidget()
             ev = QVBoxLayout(box)
             ev.setContentsMargins(0, 0, 0, 0)
-            ev.setSpacing(7)
+            ev.setSpacing(8)
             ev.addStretch(1)
-            ico = QLabel("📍")
+            ico = QLabel()
             ico.setAlignment(Qt.AlignHCenter)
-            ico.setStyleSheet(
-                'font-family:"Segoe UI Emoji"; font-size:24px; background:transparent;'
-            )
+            ico.setPixmap(icons.make_pixmap("pin", theme.TEXT3, 26))
+            ico.setStyleSheet("background:transparent;")
             title = QLabel("还没有预设")
             title.setAlignment(Qt.AlignHCenter)
-            title.setStyleSheet(f"color:{theme.TEXT2}; font-size:12px;")
+            title.setStyleSheet(f"color:{theme.TEXT2}; font-size:13px; font-weight:600;")
             desc = QLabel("点下面的「屏幕取点」，去屏幕上点一个位置")
             desc.setAlignment(Qt.AlignHCenter)
             desc.setWordWrap(True)
@@ -729,7 +797,10 @@ class ClickerPage(ResponsivePage):
         self.watcher.set_trigger_enabled(True)
         self.watcher.set_enabled(True)
         if was_running:
-            # 空闲时按 Esc 不该把「已就绪」改成「已停止」
+            # 空闲时按 Esc 不该把「已就绪」改成「已停止」。
+            # 引擎线程的 stopped 信号稍后才到，_on_engine_stopped 会把它
+            # 覆盖回「已就绪」；这里立个标记让它保留「已停止」。
+            self._estop = True
             self._set_state("已停止", False)
             self.card_left.set_sub(i18n.t("已停止"))
 
@@ -752,18 +823,24 @@ class ClickerPage(ResponsivePage):
         self.state_label.setText(i18n.t(text))
         self.state_label.setStyleSheet(
             f"color:{theme.ACCENT if running else theme.TEXT};"
-            f"font-family:{theme.DISPLAY}; font-size:30px;"
+            f"font-family:{theme.DISPLAY}; font-size:34px; font-weight:600;"
+            "letter-spacing:0.5px;"
         )
         self.power.set_on(running)
         self.card_left.set_sub(i18n.t("运行中" if running else "未运行"))
 
     def _on_engine_started(self) -> None:
+        self._estop = False
         self._set_state("连点中…", True)
         self.btn_start.setEnabled(False)
         self.engine_toggled.emit(True)
 
     def _on_engine_stopped(self) -> None:
-        self._set_state("已就绪", False)
+        if getattr(self, "_estop", False):
+            self._estop = False
+            self._set_state("已停止", False)
+        else:
+            self._set_state("已就绪", False)
         self.btn_start.setEnabled(True)
         self.watcher.set_trigger_enabled(True)
         self.engine_toggled.emit(False)

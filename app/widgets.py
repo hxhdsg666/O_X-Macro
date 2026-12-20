@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from PySide6.QtCore import (
     Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
     Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QPainter, QPen,
+    QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
 )
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
@@ -24,6 +25,72 @@ from PySide6.QtWidgets import (
 from . import icons, theme
 
 # 颜色一律在绘制时从 theme 取，绝不缓存 —— 否则切主题后不会变。
+
+
+class BrandMark(QWidget):
+    """产品标记：墨色圆角方块里一枚鼠标光标 + 一颗录制红点（O_X 的两件本行物件）。"""
+
+    def __init__(self, size: int = 38, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        s = self.width() / 38.0
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.qc(theme.TEXT))
+        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 12 * s, 12 * s)
+        path = QPainterPath()
+        path.moveTo(10 * s, 8 * s)
+        path.lineTo(10 * s, 28 * s)
+        path.lineTo(15.2 * s, 23.2 * s)
+        path.lineTo(19.2 * s, 31 * s)
+        path.lineTo(23.2 * s, 29 * s)
+        path.lineTo(19.2 * s, 21.2 * s)
+        path.lineTo(26.4 * s, 21.2 * s)
+        path.closeSubpath()
+        p.setBrush(theme.qc(theme.BG))
+        p.drawPath(path)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.qc(theme.DANGER))
+        p.drawEllipse(QPointF(28.6 * s, 10.2 * s), 3.3 * s, 3.3 * s)
+        p.end()
+
+
+class BrandLogo(QWidget):
+    """用户自己的品牌位：assets/brand/logo.jpg 的圆角裁切；缺图时退回矢量标记。"""
+
+    def __init__(self, size: int = 40, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        path = Path(__file__).resolve().parent / "assets" / "brand" / "logo.jpg"
+        self._pm = icons.round_pixmap(str(path), size, max(10, size // 3))
+        self.setToolTip("O_X 宏")
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        if self._pm.isNull():
+            # 缺图时画一个迷你墨色标记，不让品牌位留空
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.qc(theme.TEXT))
+            p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 12, 12)
+            p.setPen(QPen(theme.qc(theme.BG), 2.0, Qt.SolidLine, Qt.RoundCap))
+            cx, cy = self.width() / 2, self.height() / 2
+            p.drawLine(QPointF(cx, cy - 7), QPointF(cx, cy + 1))
+            p.drawArc(QRectF(cx - 7, cy - 7, 14, 14), 62 * 16, 296 * 16)
+        else:
+            p.drawPixmap(0, 0, self._pm)
+        # 一层极细的内描边，让照片边缘在纸面/深色背景上都干净
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(theme.qc(theme.LINE2), 1))
+        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1,
+                                 self.height() - 1), max(10, self.width() // 3),
+                           max(10, self.width() // 3))
+        p.end()
 
 
 # ----------------------------------------------------------------------------
@@ -73,10 +140,10 @@ CARD_EMOJI = {
 
 
 class Card(QFrame):
-    """圆角卡片，可选标题（左侧一道主色竖条）与右上角说明文字。"""
+    """圆角卡片：标题左侧一道主色短竖条 + 标题 + 右上角说明文字。"""
 
     def __init__(self, title: str = "", sub: str = "", parent=None,
-                 margins=(22, 16, 22, 18), spacing: int = 10,
+                 margins=(24, 20, 24, 22), spacing: int = 12,
                  extra: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("Card")
@@ -90,14 +157,7 @@ class Card(QFrame):
             head = QWidget()
             h = QHBoxLayout(head)
             h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(9)
-            emoji = CARD_EMOJI.get(title)
-            if emoji:
-                e = QLabel(emoji)
-                e.setStyleSheet(
-                    'font-family:"Segoe UI Emoji"; font-size:14px; background:transparent;'
-                )
-                h.addWidget(e)
+            h.setSpacing(8)
             lab = QLabel(title)
             lab.setObjectName("CardTitle")
             h.addWidget(lab)
@@ -107,6 +167,11 @@ class Card(QFrame):
             if sub:
                 self.sub_label = QLabel(sub)
                 self.sub_label.setObjectName("CardSub")
+                # 短副标题单行排（折行 QLabel 的 sizeHint 很窄，会被挤成两行）；
+                # 英文译文更长，超过 20 字符才允许在剩余宽度内折行。
+                self.sub_label.setWordWrap(len(sub) > 20)
+                self.sub_label.setMinimumWidth(0)
+                self.sub_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 h.addWidget(self.sub_label)
             # 用最小高度而不是固定 20：标题栏里放 26px 按钮时不会被裁
             head.setMinimumHeight(20)
@@ -205,31 +270,32 @@ class Block(QFrame):
 
 
 class NavItem(QWidget):
-    """侧栏导航项：彩色 emoji 图标 + 文字，选中时铺一层柔和的强调色。
+    """侧栏导航项：矢量图标 + 文字；选中是纸面托起的一枚浅色药丸，没有彩色竖条。
 
-    用 QWidget 自绘而不是 QPushButton，是因为 emoji 必须走 QLabel 才能保持彩色
-    —— QIcon 只有单色绘制通道，塞不进彩色字形。
+    用 QWidget 自绘而不是 QPushButton：选中/悬停背景要平滑过渡，
+    图标颜色也要跟着状态走（矢量图标按状态色重新着色，结果有缓存）。
     """
 
     clicked = Signal()
 
-    def __init__(self, text: str, emoji: str, parent=None):
+    def __init__(self, text: str, icon: str = "dot", parent=None):
         super().__init__(parent)
         self._checked = False
         self._hover = False
-        self.setFixedHeight(40)
+        self._hover_t = 0.0
+        self._icon_name = icon
+        self._icon_color = ""
+        self.setFixedHeight(42)
         self.setCursor(Qt.PointingHandCursor)
 
         h = QHBoxLayout(self)
         h.setContentsMargins(10, 0, 10, 0)
         h.setSpacing(10)
 
-        self._emoji = QLabel(emoji)
-        self._emoji.setFixedSize(24, 24)
+        self._emoji = QLabel()          # 保留旧属性名，现在是 30x30 图标徽章
+        self._emoji.setFixedSize(30, 30)
         self._emoji.setAlignment(Qt.AlignCenter)
-        self._emoji.setStyleSheet(
-            'background:transparent; font-family:"Segoe UI Emoji"; font-size:16px;'
-        )
+        self._emoji.setStyleSheet("background:transparent;")
 
         self._text = QLabel(text)
         self._text.setStyleSheet("background:transparent;")
@@ -237,23 +303,42 @@ class NavItem(QWidget):
         h.addWidget(self._emoji)
         h.addWidget(self._text)
         h.addStretch(1)
+
+        self._hover_anim = QPropertyAnimation(self, b"hover_t", self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._compact = False
         self._sync()
 
+    # -- 悬停过渡动画属性 ------------------------------------------------
+    def _get_hover_t(self) -> float:
+        return self._hover_t
+
+    def _set_hover_t(self, v: float) -> None:
+        self._hover_t = float(v)
+        self.update()
+
+    hover_t = Property(float, _get_hover_t, _set_hover_t)
+
     def set_compact(self, compact: bool) -> None:
-        """窄窗口下只留 emoji，省出横向空间给内容。"""
-        self._text.setVisible(not compact)
+        """窄窗口下只留图标，省出横向空间给内容。"""
         self._compact = compact
+        self._text.setVisible(not compact)
         self.update()
 
     def _sync(self) -> None:
         if self._checked:
-            color = theme.ACCENT
+            color = theme.TEXT
         elif self._hover:
             color = theme.TEXT
         else:
             color = theme.TEXT2
+        if color != self._icon_color:
+            self._icon_color = color
+            self._emoji.setPixmap(icons.make_pixmap(self._icon_name, color, 18))
+        weight = "600" if self._checked else "400"
         self._text.setStyleSheet(
-            f"color:{color}; font-size:13px; background:transparent;"
+            f"color:{color}; font-size:13px; font-weight:{weight}; background:transparent;"
         )
 
     def setChecked(self, on: bool) -> None:
@@ -266,42 +351,48 @@ class NavItem(QWidget):
     def isChecked(self) -> bool:
         return self._checked
 
+    def _animate_hover(self, on: bool) -> None:
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(1.0 if on else 0.0)
+        self._hover_anim.start()
+
     def enterEvent(self, e):
         self._hover = True
         self._sync()
-        self.update()
+        self._animate_hover(True)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
         self._hover = False
         self._sync()
-        self.update()
+        self._animate_hover(False)
         super().leaveEvent(e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
+            # 顶栏里的导航在 WindowTitleBar 内；吃掉 press 才不会被当成拖窗。
+            e.accept()
             self.clicked.emit()
+            return
         super().mousePressEvent(e)
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
 
-        # 选中 / 悬停：整行铺一层浅色
-        if self._checked or self._hover:
-            color = (theme.with_alpha(theme.ACCENT, 38) if self._checked
-                     else theme.qc(theme.HOVER))
+        # 悬停：平滑淡入的浅色底；选中：白色纸面药丸 + 极细描边
+        if self._hover_t > 0.01 and not self._checked:
             p.setPen(Qt.NoPen)
-            p.setBrush(color)
-            p.drawRoundedRect(QRectF(0, 1.5, self.width(), self.height() - 3), 12, 12)
+            c = theme.qc(theme.HOVER)
+            c.setAlpha(int(c.alpha() * self._hover_t))
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(0, 1, self.width(), self.height() - 2), 13, 13)
 
-        # emoji 底下的圆角小方块，让图标看起来像一张头像
-        g = self._emoji.geometry()
-        badge = QRectF(g.x() - 3, g.y() - 2, g.width() + 6, g.height() + 4)
-        p.setPen(Qt.NoPen)
-        p.setBrush(theme.with_alpha(theme.ACCENT if self._checked else theme.TEXT,
-                                    34 if self._checked else 20))
-        p.drawRoundedRect(badge, 9, 9)
+        if self._checked:
+            p.setPen(theme.with_alpha(theme.LINE, 255))
+            p.setBrush(theme.qc(theme.CARD))
+            p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 13, 13)
 
 
 # ----------------------------------------------------------------------------
@@ -361,7 +452,7 @@ class Switch(QWidget):
         t = self._knob
 
         # 底槽颜色：灰 → 强调色
-        off_bg, on_bg = theme.qc(theme.TRACK), theme.qc(theme.ACCENT)
+        off_bg, on_bg = theme.qc(theme.TRACK), theme.qc(theme.TEXT)
         bg = QColor(
             int(off_bg.red() + (on_bg.red() - off_bg.red()) * t),
             int(off_bg.green() + (on_bg.green() - off_bg.green()) * t),
@@ -375,8 +466,8 @@ class Switch(QWidget):
         # 圆钮
         d = 15.0
         x = 2.0 + t * (self.width() - d - 4.0)
-        k0 = theme.qc(theme.TEXT3)
-        k1 = QColor("#FFFFFF")
+        k0 = QColor("#FFFFFF") if theme.IS_LIGHT else theme.qc(theme.TEXT3)
+        k1 = theme.qc(theme.BG)
         knob_color = QColor(
             int(k0.red() + (k1.red() - k0.red()) * t),
             int(k0.green() + (k1.green() - k0.green()) * t),
@@ -402,11 +493,12 @@ class PowerButton(QWidget):
         self._on = False
         self._pulse = 0.0
         self._timer = QTimer(self)
-        self._timer.setInterval(40)
+        self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
 
     def _tick(self) -> None:
-        self._pulse = (self._pulse + 0.035) % 1.0
+        # 60fps 的呼吸光晕（步长按 16ms 换算，约 1.14s 一个周期）
+        self._pulse = (self._pulse + 0.014) % 1.0
         self.update()
 
     def is_on(self) -> bool:
@@ -475,11 +567,12 @@ class RecordButton(QWidget):
         self._anim.setDuration(240)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._timer = QTimer(self)
-        self._timer.setInterval(40)
+        self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
 
     def _tick(self) -> None:
-        self._pulse = (self._pulse + 0.03) % 1.0
+        # 60fps 的录制脉冲（约 1.3s 一个周期）
+        self._pulse = (self._pulse + 0.012) % 1.0
         self.update()
 
     def _get_t(self) -> float:
@@ -575,10 +668,6 @@ class NumberBox(QFrame):
         self._edit.setFixedHeight(36)
         self._edit.returnPressed.connect(self._commit)
         self._edit.editingFinished.connect(self._commit)
-        self._edit.setStyleSheet(
-            f"QLineEdit{{background:{theme.INSET};border:none;color:{theme.TEXT};"
-            f"font-size:14px;padding:0 2px;}}"
-        )
 
         self._plus = QPushButton("+")
         self._plus.setObjectName("Step")
@@ -586,11 +675,9 @@ class NumberBox(QFrame):
         self._plus.clicked.connect(lambda: self.setValue(self._raw() + self._step))
 
         self._unit_label = QLabel("")
+        self._unit_label.setObjectName("NumUnit")
         self._unit_label.setAlignment(Qt.AlignCenter)
         self._unit_label.setFixedWidth(26)
-        self._unit_label.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:12px; background:{theme.INSET};"
-        )
 
         h.addWidget(self._minus)
         h.addWidget(self._edit, 1)
@@ -915,10 +1002,10 @@ class Stat(QWidget):
         v.setSpacing(2)
         self.num = QLabel(value)
         self.num.setStyleSheet(
-            f"color:{color}; font-family:{theme.DISPLAY}; font-size:19px;"
+            f"color:{color}; font-family:{theme.DISPLAY}; font-size:24px; font-weight:500;"
         )
         cap = QLabel(caption)
-        cap.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+        cap.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
         v.addWidget(self.num)
         v.addWidget(cap)
 
@@ -1186,8 +1273,9 @@ class LineTabs(QWidget):
         self._items = list(items)
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
+        self._buttons: list[QPushButton] = []
         h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
+        h.setContentsMargins(0, 0, 0, 4)
         h.setSpacing(spacing)
         for i, entry in enumerate(items):
             icon, text = (entry if isinstance(entry, (tuple, list)) else ("", entry))
@@ -1199,15 +1287,31 @@ class LineTabs(QWidget):
             b.setObjectName("LineTab")
             b.setStyleSheet(
                 f"QPushButton#LineTab{{background:transparent; border:none;"
-                f"color:{theme.TEXT3}; font-size:13px; padding:2px 2px 8px 2px;}}"
-                f"QPushButton#LineTab:hover{{color:{theme.TEXT2};}}"
-                f"QPushButton#LineTab:checked{{color:{theme.ACCENT};"
-                f"font-weight:600;border-bottom:2px solid {theme.ACCENT};}}"
+                f"color:{theme.TEXT3}; font-size:14px; padding:4px 1px 8px 1px;}}"
+                f"QPushButton#LineTab:hover{{color:{theme.TEXT};}}"
+                f"QPushButton#LineTab:checked{{color:{theme.TEXT}; font-weight:600;}}"
             )
             self._group.addButton(b, i)
             b.clicked.connect(lambda _c=False, idx=i: self.changed.emit(idx))
+            b.toggled.connect(lambda _on: self.update())
             h.addWidget(b)
+            self._buttons.append(b)
         h.addStretch(1)
+
+    def paintEvent(self, e):
+        """一条贯穿全宽的 1px 规则线 + 选中页签的 2px 墨色短线。"""
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        y = self.height() - 1
+        p.setPen(QPen(theme.qc(theme.LINE), 1))
+        p.drawLine(0, y, self.width(), y)
+        for b in getattr(self, "_buttons", []):
+            if b.isChecked() and b.isVisible():
+                r = b.geometry()
+                p.setPen(Qt.NoPen)
+                p.setBrush(theme.qc(theme.TEXT))
+                p.drawRoundedRect(QRectF(r.x() + 2, y - 2, r.width() - 4, 2.5), 1.2, 1.2)
+        p.end()
 
     def index(self) -> int:
         return self._group.checkedId()

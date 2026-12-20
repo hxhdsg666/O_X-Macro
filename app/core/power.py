@@ -12,8 +12,34 @@
 from __future__ import annotations
 
 from .. import config
+from .keys import KeyBind
 
 _KEY = "power_on"
+# 总开关热键默认 F5：F6 连点器 / F7 统一触发 / F8 录制 / F9 回放 / Esc 急停
+# 都已经占用，F5 是唯一空闲的功能键。关掉总开关后仍要靠它打开，所以这个键
+# 的监听是常驻的（见 main_window._build_guards）。
+# 用 power 段里的 hotkey 字段存，和 hotkeys._SLOT_KEYS 的回滚槽位保持一致，
+# 否则「恢复上一个键位」写进 config["power"]["hotkey"] 后这里读不到。
+_HOTKEY_SECTION = "power"
+_HOTKEY_FIELD = "hotkey"
+DEFAULT_HOTKEY = KeyBind("key", "f5")
+
+
+def hotkey() -> KeyBind:
+    """总开关热键；坏配置回退到 F5，不让它把开关锁死。"""
+    data = config.get(_HOTKEY_SECTION, None)
+    if isinstance(data, dict):
+        raw = data.get(_HOTKEY_FIELD)
+        if isinstance(raw, dict):
+            return KeyBind.from_dict(raw, DEFAULT_HOTKEY)
+    return DEFAULT_HOTKEY
+
+
+def set_hotkey(bind: KeyBind) -> KeyBind:
+    data = dict(config.get(_HOTKEY_SECTION, {}) or {})
+    data[_HOTKEY_FIELD] = bind.as_dict()
+    config.put(_HOTKEY_SECTION, data)
+    return bind
 
 
 def on() -> bool:

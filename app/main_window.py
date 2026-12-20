@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QFrame, QGraphicsOpacityEffect, QMenu,
     QSystemTrayIcon,
     QHBoxLayout, QLabel, QScrollArea, QSizeGrip, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from . import __release_name__, __version__, config, i18n, icons, theme
@@ -33,7 +33,7 @@ from .pages.page_macro import MacroPage
 from .pages.page_scripts import ScriptsPage
 from .pages.page_settings import SettingsPage
 from .power_switch import PowerSwitch
-from .widgets import NavItem, WindowTitleBar, WinButton, hline
+from .widgets import BrandLogo, NavItem, WindowTitleBar, WinButton
 
 # 页面元信息：key -> (标题, 副标题)
 PAGES = [
@@ -46,6 +46,20 @@ PAGES = [
 
 NAV_EMOJI = {"clicker": "⚡", "macro": "🎬", "scripts": "📚",
              "settings": "⚙️", "ai": "✨"}
+# 侧栏导航统一用矢量图标（与表单/按钮同一套线条语言，不依赖系统 emoji 字体）
+NAV_ICON = {"clicker": "bolt", "macro": "macro", "scripts": "library",
+            "settings": "sliders", "ai": "sparkle"}
+
+
+def chat_veil_alpha(veil) -> int:
+    """chatVeil(0~100) → 对话区薄纱的 0~255 不透明度。
+
+    线性映射 0~100% 会让文字直接浮在壁纸上（用户报的「白边」），所以
+    固定压到 72%~100%：拉到底仍是一张能读清字的卡片。抽成纯函数便于
+    回归直接验证映射，不用靠截图像素（采样点落在卡片上会误导）。
+    """
+    value = int(max(0, min(100, float(veil or 0))))
+    return int(255 * (0.72 + 0.28 * (value / 100.0)))
 
 
 class MainWindow(QWidget):
@@ -64,10 +78,11 @@ class MainWindow(QWidget):
         if config.get("on_top", False):
             self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        # 所有按钮统一手型光标：换肤/重建页面时新按钮也会自动套上
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
+        # 中文模式下不挂全局事件过滤器：它会对应用里每一个事件都回调一次
+        # Python（构造一个页面就被调用上万次，拖慢切页与动画）。
+        # 只有英文模式需要它兜底翻译运行期动态创建的控件。
+        self._i18n_filter_on = False
+        self._sync_i18n_filter()
         self._fit_to_screen()
 
         theme.set_theme(config.get("theme", theme.THEMES[0].key))
@@ -114,6 +129,19 @@ class MainWindow(QWidget):
         self._build_guards()
         # 启动体检：配置里早就有撞键的话，别让用户按下去才发现
         qtguard.after(400, self._warn_hotkey_conflicts, self)
+
+    def _sync_i18n_filter(self) -> None:
+        """按当前语言挂/摘应用级事件过滤器（英文才需要兜底翻译）。"""
+        app = QApplication.instance()
+        if app is None:
+            return
+        want = bool(getattr(self, "_en", False))
+        if want and not self._i18n_filter_on:
+            app.installEventFilter(self)
+            self._i18n_filter_on = True
+        elif not want and self._i18n_filter_on:
+            app.removeEventFilter(self)
+            self._i18n_filter_on = False
 
     def eventFilter(self, obj, event):
         """轻量事件过滤。
@@ -262,11 +290,11 @@ class MainWindow(QWidget):
         self._rebuild_tray_menu()
 
     def _set_lang_from_tray(self, code: str) -> None:
-        """托盘里切语言：重建界面后菜单也要重建，否则菜单还是旧语言。"""
+        """托盘里切语言：分帧重建界面后菜单也要重建，否则菜单还是旧语言。"""
         if i18n.language() == code:
             return
         i18n.set_language(code)
-        self.rebuild()
+        self.rebuild_animated()
         self._rebuild_tray_menu()
         self._toast_msg("界面语言已切换为 English" if code == "en"
                         else "界面语言已切换为中文")
@@ -326,6 +354,16 @@ class MainWindow(QWidget):
         except Exception:
             pass
 
+        # 总开关热键常驻监听：关掉总开关时其它开始键都失效，但这一把必须
+        # 还能按下去重新打开，否则用户就得回到窗口点开关（收进托盘时更麻烦）。
+        # 只在「绑定新键」的捕获期间临时停一下，避免按下去就误触发。
+        self._power_watcher = BindWatcher({"power": power.hotkey()})
+        self._power_watcher.matched.connect(self._on_power_hotkey)
+        try:
+            self._power_watcher.start()
+        except Exception:
+            pass
+
         self._rescue = backup.RescueHotkey(self)
         self._rescue.triggered.connect(self._on_rescue)
         self._rescue.start()
@@ -335,9 +373,27 @@ class MainWindow(QWidget):
             return
         self._uni_watcher.set_binds({"start": unified.start()})
         self._uni_watcher.set_enabled(unified.enabled())
+        # 总开关键位也重新挂上（设置页改键后走这里同步）
+        self._sync_power_hotkey()
         # 统一触发的键位优先，脚本热键要让位
         self.page_macro.refresh_macro_hotkeys()
         self._sync_reserved_hotkeys()
+
+    def _sync_power_hotkey(self) -> None:
+        """总开关热键改绑后更新常驻监听；始终启用，不受开关状态影响。"""
+        watcher = getattr(self, "_power_watcher", None)
+        if watcher is not None:
+            watcher.set_binds({"power": power.hotkey()})
+        label = getattr(self, "power_key", None)
+        if label is not None:
+            try:
+                label.setText(power.hotkey().label)
+            except RuntimeError:
+                pass
+
+    def _on_power_hotkey(self) -> None:
+        """按下总开关热键：翻转开关，走和面板开关完全一样的路径。"""
+        self._on_power_toggled(not power.on())
 
     def _unified_running(self) -> bool:
         scope = unified.scope()
@@ -401,6 +457,10 @@ class MainWindow(QWidget):
     def _on_unified_capture(self, on: bool) -> None:
         """绑定新键时先把全局监听都停一下，免得按下即触发。"""
         self._uni_watcher.set_enabled(not on and unified.enabled())
+        # 总开关监听常驻，但捕获键位时必须让开，否则正在绑的键会立刻切换开关
+        pw = getattr(self, "_power_watcher", None)
+        if pw is not None:
+            pw.set_enabled(not on)
         if on:
             self.page_macro._suspend_watchers()
             self.page_clicker.watcher.set_enabled(False)
@@ -416,7 +476,7 @@ class MainWindow(QWidget):
         self.power_state.setText(i18n.t("已开启" if on else "已关闭"))
         self.power_state.setStyleSheet(
             f"color:{theme.ACCENT if on else theme.WARN};"
-            "font-size:10px; background:transparent;")
+            "font-size:11px; background:transparent;")
 
     def _on_power_toggled(self, on: bool) -> None:
         """总开关：关掉立刻停掉正在跑的东西，并让所有开始键失效。"""
@@ -424,9 +484,13 @@ class MainWindow(QWidget):
         self._sync_power_label(on)
         if not on:
             # 正在跑的必须马上停：关开关的语义就是"现在别动了"
-            for fn in (getattr(self.page_macro, "stop_all", None),
-                       getattr(self.page_clicker, "stop", None),
-                       getattr(self.page_scripts, "stop_playback", None)):
+            # 只停已经建好的页面。这里绝不能走 self.page_xxx 的懒加载：
+            # 在鼠标释放事件里现建三页控件/监听线程曾把 python314.dll 直接打崩。
+            for name, method in (("page_macro", "stop_all"),
+                                 ("page_clicker", "stop"),
+                                 ("page_scripts", "stop_playback")):
+                target = self.__dict__.get(name)
+                fn = getattr(target, method, None) if target is not None else None
                 try:
                     if fn is not None:
                         fn()
@@ -474,9 +538,8 @@ class MainWindow(QWidget):
         feedback.reload()
         theme.set_theme(config.get("theme", theme.THEMES[0].key))
         theme.set_custom_accent(str(config.get("accent") or ""))
-        app = QApplication.instance()
-        if app is not None:
-            app.setStyleSheet(theme.qss())
+        # 不再 app.setStyleSheet：那是全应用重算样式（1~4 秒）。样式只挂在
+        # 主窗口上，rebuild() 里会重新 setStyleSheet。
         self.rebuild()
         self._sync_unified()
         self._switch_page(3)
@@ -523,6 +586,7 @@ class MainWindow(QWidget):
                 except Exception:
                     pass
         for fn in (getattr(self, "_uni_watcher", None),
+                   getattr(self, "_power_watcher", None),
                    getattr(self, "_rescue", None)):
             if fn is not None:
                 try:
@@ -547,8 +611,9 @@ class MainWindow(QWidget):
 
         avail = screen.availableGeometry()
         # 最小尺寸也不能大过屏幕，否则小屏上会被强行撑出边界
-        min_w = max(640, min(900, avail.width() - 24))
-        min_h = max(460, min(600, avail.height() - 24))
+        # 最小宽度必须低于紧凑侧栏的断点，否则 1000px 以下根本无法触发折叠。
+        min_w = max(560, min(760, avail.width() - 24))
+        min_h = max(460, min(560, avail.height() - 24))
         self.setMinimumSize(min_w, min_h)
 
         w = max(min_w, min(1240, avail.width() - 72))
@@ -561,61 +626,71 @@ class MainWindow(QWidget):
     # 整体结构
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
+        self._scroll_layouts = []
         root = QWidget()
         root.setObjectName("Root")
         root.setAttribute(Qt.WA_StyledBackground, True)
         self._outer.addWidget(root)
         self._root = root
 
-        row = QHBoxLayout(root)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
+        # 顶栏画廊：品牌（用户照片）— 工作台导航 — 总开关 / 设置 / 窗口按钮。
+        # 不再用左侧 236px 的常驻侧栏，内容横向多出 200px，页面也不像仪表盘模板。
+        col = QVBoxLayout(root)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        col.addWidget(self._build_topbar())
+        col.addWidget(self._build_page_header())
+        col.addWidget(self._build_stack(), 1)
+        col.addWidget(self._build_statusbar())
 
-        row.addWidget(self._build_sidebar())
-
-        main = QVBoxLayout()
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(0)
-        main.addWidget(self._build_topbar())
-        main.addWidget(self._build_stack(), 1)
-        main.addWidget(self._build_statusbar())
-
-        row.addLayout(main, 1)
-
-        # 重建后侧栏是全新的，折叠状态要重新套一遍
+        # 重建后外壳是全新的，折叠状态要重新套一遍
         self._compact = None
         self._apply_compact()
         self._sync_foot_keys()
 
-    COMPACT_AT = 1000
+    COMPACT_AT = 1120
+    RAIL_AT = 880
 
     def _apply_compact(self) -> None:
-        if not hasattr(self, "sidebar"):
+        if not hasattr(self, "_topbar_lay"):
             return
         compact = self.width() < self.COMPACT_AT
-        if compact == getattr(self, "_compact", None):
+        rail = self.width() < self.RAIL_AT
+        state = (compact, rail)
+        if state == getattr(self, "_compact", None):
             return
-        self._compact = compact
+        self._compact = state
 
-        self.sidebar.setFixedWidth(68 if compact else 196)
-        self._side_lay.setContentsMargins(*((8, 18, 8, 14) if compact else (12, 18, 12, 14)))
-        self._brand.setVisible(not compact)
-        self._nav_cap.setVisible(not compact)
-        # 折叠成 68px 图标栏时，文字标签会挤爆，只留开关本体
-        for name in ("power_title", "power_state"):
-            widget = getattr(self, name, None)
-            if widget is not None:
-                widget.setVisible(not compact)
-        if hasattr(self, "_power_lay"):
-            self._power_lay.setContentsMargins(
-                *((2, 0, 2, 10) if compact else (10, 0, 10, 14)))
-        self._foot.setVisible(not compact)
+        # 页面内容始终是一条左边缘（标题、卡片、状态栏共用它）。
+        gutter = 24 if compact else 40
+        header = getattr(self, "_header_v", None)
+        if header is not None:
+            header.setContentsMargins(gutter, 4, gutter, 18)
+        for lay in getattr(self, "_scroll_layouts", []):
+            lay.setContentsMargins(gutter, 0, gutter, 26 if compact else 32)
+        top = getattr(self, "_topbar_lay", None)
+        if top is not None:
+            top.setContentsMargins(20 if compact else 28, 0, 8 if compact else 12, 0)
+        status = getattr(self, "_status_lay", None)
+        if status is not None:
+            status.setContentsMargins(gutter, 0, 8 if compact else 12, 0)
+        brand_text = getattr(self, "_brand_text", None)
+        if brand_text is not None:
+            brand_text.setVisible(not compact)
+        power_text = getattr(self, "_power_text", None)
+        if power_text is not None:
+            power_text.setVisible(not rail)
+        brand_spacer = getattr(self, "_brand_spacer", None)
+        if brand_spacer is not None:
+            brand_spacer.setVisible(not compact)
         for b in self.nav_buttons:
-            b.set_compact(compact)
+            if b is not None:
+                b.set_compact(rail)
 
     def rebuild(self) -> None:
-        """主题变化后重建整个界面，并回到原来的页。"""
+        """同步重建整个界面并回到原来的页（兜底入口，日常走 rebuild_animated）。"""
         self._en = i18n.is_en()      # 语言可能刚被切过
+        self._sync_i18n_filter()
         idx = self.stack.currentIndex() if hasattr(self, "stack") else 0
         # 旧页面持有全局监听线程，销毁前必须显式摘掉
         for page in ("page_clicker", "page_macro", "page_scripts", "page_ai"):
@@ -637,6 +712,16 @@ class MainWindow(QWidget):
         self._translate_tree(self)
         self._sync_unified()
         self._apply_wallpaper()           # Root 重建后恢复壁纸背景
+
+    def rebuild_animated(self) -> None:
+        """切语言后的重建：和换肤一样先定格旧画面、分帧重建再淡入。
+
+        以前直接同步 rebuild()，整个界面要僵 0.5 秒；现在只重建当前页，
+        其余页面仍是懒加载占位，切过去时才建。
+        """
+        self._en = i18n.is_en()
+        self._sync_i18n_filter()
+        self._begin_framed("plain", theme.CURRENT_KEY)
 
     # 翻译结果的指纹：记下「上次翻译后该控件显示的是什么」。
     # 下次遍历时当前文本若与指纹一致，说明没人改过它，翻译结果必然相同，
@@ -736,69 +821,42 @@ class MainWindow(QWidget):
                     pass
 
     # ------------------------------------------------------------------
-    # 换肤：真交叉渐变 + 分帧重建
+    # 换肤：旧画面定格 + 分帧重建 + 淡出
     # ------------------------------------------------------------------
-    def apply_theme(self, key: str) -> None:
-        """点一下立刻有反馈，界面分帧重建，全程鼠标不僵。
-
-        之前的两大毛病都出在"同步重建"上：
-        1) 卡 —— app.setStyleSheet 会遍历 QApplication 下所有控件重算样式
-           （实测 1.0~3.9 秒），rebuild 又是另一个 600ms，全堵在 GUI 线程，
-           表现为点下去鼠标停住几秒才切过来；
-        2) 没有渐变 —— 只有一层遮罩淡出，视觉上是"闪一下"。
-
-        现在改成：
-        - 样式只作用在主窗口上（95ms，而不是全局的 1~4 秒）；
-        - 五个页面分帧构建，每帧只建一个（~70ms），帧与帧之间把事件循环
-          还给系统，鼠标随时能动；
-        - 旧画面与新画面两层叠放，交叉淡入淡出，是真正的渐变而非硬切。
-        """
-        if key == theme.CURRENT_KEY or getattr(self, "_theme_switching", False):
+    def _begin_framed(self, mode: str, theme_key: str = "") -> None:
+        """启动一次分帧重建。mode: theme（换主题）/ accent（改强调色）/
+        plain（切语言等纯重建，不动主题配置）。"""
+        if getattr(self, "_theme_switching", False):
+            if mode == "accent":
+                self._pending_accent = theme_key
             return
         self._theme_switching = True
-        try:
-            # 换主题是完整重建，不能残留上一次「仅改色」的标志
-            self._theme_accent_only = False
-            # 1) 记下起点页与目标主题
-            self._theme_switching_to = key
-            self._theme_index = self.stack.currentIndex() if hasattr(self, "stack") else 0
-            self._theme_step = 0
+        self._theme_mode = mode
+        self._theme_accent_only = (mode == "accent")
+        self._theme_switching_to = theme_key or theme.CURRENT_KEY
+        self._theme_index = self.stack.currentIndex() if hasattr(self, "stack") else 0
+        self._theme_step = 0
+        self._pending_accent = ""
+        # 抓旧画面 + 盖住 + 换色放到下一帧：grab() 是同步渲染整窗，
+        # 放在点击回调里会让"点下去"这一下明显发涩。
+        QTimer.singleShot(0, self._theme_first_frame)
 
-            # 2) 抓旧画面 + 盖住 + 换色，全部放到下一帧执行：
-            #    grab() 是同步渲染整窗（实测 100ms+），放在点击回调里会
-            #    让"点下去"这一下明显发涩。挪到帧里，点击立刻返回。
-            QTimer.singleShot(0, self._theme_first_frame)
-        except Exception:
-            self._theme_switching = False
-            raise
+    def apply_theme(self, key: str) -> None:
+        """切换主题：旧画面定格、分帧重建当前页、再淡出露出新界面。"""
+        if key == theme.CURRENT_KEY or getattr(self, "_theme_switching", False):
+            return
+        self._begin_framed("theme", key)
 
     def apply_accent(self, color: str) -> None:
-        """调色盘改主色。
-
-        之前直接 self.setStyleSheet() + self.rebuild() 同步重建：
-        实测 490ms 全堵在 GUI 线程，而且重建先把 stack 换成占位 QWidget、
-        页面要等下一帧才异步建好——那一瞬间整块内容区是空白的（壁纸透出），
-        看起来就像「界面没了」。现在复用主题切换那套「抓旧画面盖住 + 分帧
-        重建 + 交叉淡入」的流程：全程看到定格的旧画面，无空白、无卡顿感。
-        """
+        """调色盘改主色：只换强调色一族，复用同一套分帧重建流程。"""
         color = str(color or "").strip()
         config.put("accent", color)
         theme.set_custom_accent(color)
         if getattr(self, "_theme_switching", False):
-            # 上一轮重建还没结束：只更新全局量，等它那一帧读到的就是新色
+            # 上一轮重建还没结束：记下来，等它收尾后再补一轮，别丢掉这次改色
+            self._pending_accent = color
             return
-        self._theme_switching = True
-        try:
-            # accent_only=True：分帧流程里不切主题，只换强调色
-            self._theme_accent_only = True
-            self._theme_switching_to = theme.CURRENT_KEY
-            self._theme_index = self.stack.currentIndex() if hasattr(self, "stack") else 0
-            self._theme_step = 0
-            QTimer.singleShot(0, self._theme_first_frame)
-        except Exception:
-            self._theme_switching = False
-            self._theme_accent_only = False
-            raise
+        self._begin_framed("accent", theme.CURRENT_KEY)
 
     def _theme_first_frame(self) -> None:
         """第一帧：抓旧画面并盖住。抓图单独占一帧，避免这一帧过长。"""
@@ -816,6 +874,7 @@ class MainWindow(QWidget):
         try:
             step = self._theme_step
             self._theme_step += 1
+            mode = getattr(self, "_theme_mode", "theme")
 
             if step == 0:
                 # 先把旧控件树拆掉，再换样式：
@@ -833,21 +892,25 @@ class MainWindow(QWidget):
                     self._outer.removeWidget(old)
                     old.setParent(None)
                     old.deleteLater()
-                if getattr(self, "_theme_accent_only", False):
-                    # 仅改强调色：re-publish 当前主题，让 set_custom_accent
-                    # 覆盖到最新的 ACCENT 一族；不要改 theme 配置
-                    theme.set_theme(str(self._theme_switching_to))
-                else:
+                if mode == "theme":
                     theme.set_theme(str(self._theme_switching_to))
                     config.put("theme", str(self._theme_switching_to))
+                elif mode == "accent":
+                    # 仅改强调色：re-publish 当前主题，让 set_custom_accent
+                    # 覆盖到最新的 ACCENT 一族；不要改 theme 配置
+                    theme.set_theme(theme.CURRENT_KEY)
+                # plain：语言切换等，主题不动
+                self._en = i18n.is_en()
+                self._sync_i18n_filter()
                 self.setStyleSheet(theme.qss())
             elif step == 1:
                 self._build_shell()
-            elif step <= 6:
-                # 五个页面一页一帧
-                self._build_page(step - 2)
+            elif step == 2:
+                # 只建当前页；其余页面保持懒加载，切过去时再建。
+                # 以前一次重建 5 页要 1.1 秒，现在只建 1 页。
+                self._build_page(self._theme_index)
             else:
-                # 收尾：切回原来那一页，同步统一触发，然后开始交叉渐变
+                # 收尾：切回原来那一页，同步统一触发，然后开始淡出
                 self._switch_page(self._theme_index)
                 self._sync_unified()
                 self._sync_reserved_hotkeys()
@@ -855,6 +918,10 @@ class MainWindow(QWidget):
                 self._start_fade()
                 self._theme_switching = False
                 self._theme_accent_only = False
+                pending = getattr(self, "_pending_accent", "")
+                if pending:
+                    self._pending_accent = ""
+                    QTimer.singleShot(0, lambda c=pending: self.apply_accent(c))
                 return
 
             QTimer.singleShot(0, self._theme_next_frame)
@@ -863,22 +930,19 @@ class MainWindow(QWidget):
             raise
 
     def _build_shell(self) -> None:
-        """只建外壳（侧栏 + 顶栏 + 状态栏），页面留到后面分帧建。"""
+        """只建外壳（顶栏 + 标题区 + 状态栏），页面留到后面分帧建。"""
+        self._scroll_layouts = []
         root = QWidget()
         root.setObjectName("Root")
         root.setAttribute(Qt.WA_StyledBackground, True)
         self._outer.addWidget(root)
         self._root = root
 
-        row = QHBoxLayout(root)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
-        row.addWidget(self._build_sidebar())
-
-        main = QVBoxLayout()
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(0)
-        main.addWidget(self._build_topbar())
+        col = QVBoxLayout(root)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        col.addWidget(self._build_topbar())
+        col.addWidget(self._build_page_header())
         self.stack = QStackedWidget()
         for _ in range(len(PAGES)):
             self.stack.addWidget(QWidget())
@@ -886,9 +950,9 @@ class MainWindow(QWidget):
         # 会因为「index 已在 _built_pages」全部跳过，页面永远是空白占位。
         self._built_pages = set()
         self._building = set()
-        main.addWidget(self.stack, 1)
-        main.addWidget(self._build_statusbar())
-        row.addLayout(main, 1)
+        self._page_gen = getattr(self, "_page_gen", 0) + 1
+        col.addWidget(self.stack, 1)
+        col.addWidget(self._build_statusbar())
 
         self._compact = None
         self._apply_compact()
@@ -896,20 +960,6 @@ class MainWindow(QWidget):
         # 一次性套手型光标（不在 ChildAdded 里逐个查 cursor()）
         for btn in root.findChildren(QAbstractButton):
             btn.setCursor(Qt.PointingHandCursor)
-
-    def _build_page(self, index: int) -> None:
-        """按索引建一个页面并放进 stack。"""
-        page = self._make_page(index)
-        if page is None:
-            return
-        holder = self.stack.widget(index)
-        self.stack.removeWidget(holder)
-        holder.deleteLater()
-        self.stack.insertWidget(index, self._wrap_scroll(page))
-        self._wire_page(index, page)
-        if not hasattr(self, "_built_pages"):
-            self._built_pages = set()
-        self._built_pages.add(index)
 
     def _make_page(self, index: int):
         """创建第 index 个页面实例。"""
@@ -959,6 +1009,7 @@ class MainWindow(QWidget):
             page.language_changed.connect(self._on_language_changed)
             page.unified_changed.connect(self._sync_unified)
             page.unified_capture.connect(self._on_unified_capture)
+            page.power_hotkey_changed.connect(self._sync_power_hotkey)
             page.restore_requested.connect(self._restore_backup)
             page.wallpaper_changed.connect(self._apply_wallpaper)
             page.wallpaper_error.connect(
@@ -992,45 +1043,24 @@ class MainWindow(QWidget):
         self._fade_effect = effect
 
     def _start_fade(self) -> None:
-        """新界面就绪后做交叉渐变：旧画面淡出，新画面同时淡入。
+        """新界面就绪后把定格的旧画面淡出，露出下面的新界面。
 
-        之前只有"旧画面淡出"一层，新界面是硬切出现的，所以看起来是闪一下。
-        现在给新界面也挂一个透明度效果，两层一起动，中间自然过渡。
+        只对旧画面这一张快照做透明度动画（单层位图，绘制极轻）。
+        以前还给整个新 Root 挂 QGraphicsOpacityEffect，等于每一帧都把
+        整棵控件树渲染进离屏缓冲，页面上控件一多就掉帧；新界面本身
+        就在下面，淡出旧画面已经足够顺滑。
         """
         effect = getattr(self, "_fade_effect", None)
         if effect is None:
             return
-        # 新界面从稍微透明开始，慢慢变实
-        self._apply_new_fade_in()
         anim = QPropertyAnimation(effect, b"opacity", self)
-        anim.setDuration(320)
+        anim.setDuration(240)
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
-        anim.setEasingCurve(QEasingCurve.InOutCubic)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
         anim.finished.connect(self._clear_fade)
         self._fade_anim = anim
         anim.start()
-
-    def _apply_new_fade_in(self) -> None:
-        """给新界面加一层淡入效果，与旧画面的淡出同步进行。"""
-        self._new_fade_effect = None
-        root = self._root
-        if root is None:
-            return
-        try:
-            eff = QGraphicsOpacityEffect(root)
-            eff.setOpacity(0.25)
-            root.setGraphicsEffect(eff)
-            self._new_fade_effect = eff
-            anim = QPropertyAnimation(eff, b"opacity", self)
-            anim.setDuration(320)
-            anim.setStartValue(0.25)
-            anim.setEndValue(1.0)
-            anim.setEasingCurve(QEasingCurve.InOutCubic)
-            self._new_fade_anim = anim
-            anim.start()
-        except RuntimeError:
-            self._new_fade_effect = None
 
     def _clear_fade(self) -> None:
         if self._fade_overlay is not None:
@@ -1038,18 +1068,6 @@ class MainWindow(QWidget):
             self._fade_overlay = None
         self._fade_effect = None
         self._fade_anim = None
-        # 新界面淡入结束后摘掉效果，恢复正常绘制（挂着重绘效果会拖慢界面）
-        if getattr(self, "_new_fade_anim", None) is not None:
-            self._new_fade_anim.stop()
-            self._new_fade_anim = None
-        if getattr(self, "_new_fade_effect", None) is not None:
-            root = self._root
-            if root is not None:
-                try:
-                    root.setGraphicsEffect(None)
-                except RuntimeError:
-                    pass
-            self._new_fade_effect = None
 
     # ------------------------------------------------------------------
     # 壁纸
@@ -1077,19 +1095,24 @@ class MainWindow(QWidget):
             # 卡片本身也改成半透明，但按钮保持实底（QSS 里的 ghost/inset），
             # 这样壁纸看得见、文字和按钮又不会被花纹吃掉。
             scrim = max(0.0, min(1.0, float(cfg.get("scrim") or 0)))
-            alpha = int(255 * scrim)
+            # 可读性下限：壁纸再透，正文底衬也保留至少 80% 不透明度。
+            # 之前用 scrim 直接当 alpha，用户设 0.25 时页面标题/会话目录
+            # 直接浮在动态视频上，字就「看不见」了。
+            root_alpha = int(255 * (0.80 + 0.20 * scrim))
             c = theme.qc(theme.BG)
-            c.setAlpha(alpha)
+            c.setAlpha(root_alpha)
             card = theme.qc(theme.CARD)
-            card.setAlpha(int(255 - 35 * (1.0 - scrim)))
+            # 壁纸模式下卡片保持近乎实底（>=93% 不透明）：既能看到壁纸从
+            # 卡片间隙透出来，又不会让花纹把正文对比度吃掉。
+            card.setAlpha(int(255 - 18 * (1.0 - scrim)))
             inset = theme.qc(theme.INSET)
-            inset.setAlpha(int(255 - 28 * (1.0 - scrim)))
+            inset.setAlpha(int(255 - 14 * (1.0 - scrim)))
             argb = QColor.NameFormat.HexArgb
             # 亮壁纸下顶栏/侧栏/状态栏若只压一层薄黑，白壁纸会透成
             # 一整条灰白「大白边」，标题字也看不清。这里改用主题底色
             # 做近乎实底的磨砂 chrome，只让中间内容区透壁纸。
             chrome = theme.qc(theme.SIDEBAR)
-            chrome.setAlpha(int(224 - 18 * scrim))
+            chrome.setAlpha(int(238 - 12 * scrim))
             chrome_c = chrome.name(argb)
             # 对话区薄纱：配置项 chatVeil 以前只做了滑块却没接 UI，
             # 亮壁纸的白条会直接透到文字后面。这里按其浓度铺一层主题暗底。
@@ -1099,7 +1122,7 @@ class MainWindow(QWidget):
             # 所以映射到 72%~100% 区间 —— 拉到底也仍是一张能看清字的
             # 卡片，而不是「文字裸在壁纸上」。
             veil = int(max(0, min(100, float(cfg.get("chatVeil") or 0))))
-            veil_alpha = int(255 * (0.72 + 0.28 * (veil / 100.0)))
+            veil_alpha = chat_veil_alpha(veil)
             veil_c = theme.qc(theme.BG)
             veil_c.setAlpha(veil_alpha)
             veil_css = (
@@ -1110,12 +1133,17 @@ class MainWindow(QWidget):
             # setStyleSheet 会遍历 Root 下全部控件重算样式，实测 1243 个
             # 控件要 100~500ms；而改「轮播间隔」「帧率上限」这类纯数值
             # 完全不影响 QSS —— 以前也照着重算一遍，就是「点啥都卡一下」。
+            inner = max(0, theme.R_WINDOW - 1)
             css = (
                 f"QWidget#Root{{background:{c.name(argb)};"
                 f"border:1px solid {theme.LINE2};"
                 f"border-radius:{theme.R_WINDOW}px;}}"
-                f"QWidget#Sidebar, QWidget#TopBar, QWidget#StatusBar{{"
-                f"background:{chrome_c};}}{veil_css}"
+                f"QWidget#Sidebar{{background:{chrome_c};"
+                f"border-top-left-radius:{inner}px;"
+                f"border-bottom-left-radius:{inner}px;}}"
+                f"QWidget#TopBar, QWidget#StatusBar, QWidget#PageHeader"
+                f"{{background:{chrome_c};}}"
+                f"{veil_css}"
                 f"QFrame#Card{{background:{card.name(argb)};"
                 f"border:1px solid {theme.LINE};"
                 f"border-radius:{theme.R_CARD}px;}}"
@@ -1162,159 +1190,117 @@ class MainWindow(QWidget):
             self.wallpaper.setGeometry(self.rect())
 
     def _on_resize_compact(self) -> None:
-        """窄窗口折叠侧栏；单独抽出，方便 resizeEvent 与重建后复用。"""
+        """窄窗口收紧顶栏与页边距；单独抽出，方便 resizeEvent 与重建后复用。"""
         self._apply_compact()
 
     # ------------------------------------------------------------------
-    # 侧栏
-    # ------------------------------------------------------------------
-    def _build_sidebar(self) -> QWidget:
-        side = QWidget()
-        side.setObjectName("Sidebar")
-        side.setAttribute(Qt.WA_StyledBackground, True)
-        side.setFixedWidth(196)
-        self.sidebar = side
-
-        v = QVBoxLayout(side)
-        v.setContentsMargins(12, 18, 12, 14)
-        v.setSpacing(0)
-        self._side_lay = v
-
-        logo = QWidget()
-        lh = QHBoxLayout(logo)
-        lh.setContentsMargins(6, 0, 6, 22)
-        lh.setSpacing(10)
-
-        mark = QLabel()
-        mark.setFixedSize(36, 36)
-        mark.setAlignment(Qt.AlignCenter)
-        logo_path = Path(__file__).resolve().parent / "assets" / "brand" / "logo.jpg"
-        pm = icons.round_pixmap(str(logo_path), 36, 10)
-        if pm.isNull():
-            mark.setText("O_X")
-            mark.setStyleSheet(
-                f"background:{theme.ACCENT_SOFT};"
-                f"border-radius:12px; color:{theme.ACCENT}; font-size:12px; font-weight:600;"
-            )
-        else:
-            mark.setPixmap(pm)
-            mark.setToolTip(i18n.t("本机品牌图片（assets/brand/logo.jpg）"))
-
-        txt = QVBoxLayout()
-        txt.setContentsMargins(0, 0, 0, 0)
-        txt.setSpacing(2)
-        b = QLabel("O_X 宏")
-        b.setObjectName("Brand")
-        s = QLabel(i18n.t("多功能宏"))
-        s.setObjectName("BrandSub")
-        txt.addWidget(b)
-        txt.addWidget(s)
-
-        self._brand = QWidget()
-        self._brand.setLayout(txt)
-
-        lh.addWidget(mark)
-        lh.addWidget(self._brand, 1)
-        v.addWidget(logo)
-
-        # 总开关：放在品牌下方，一眼能看到"现在能不能开始"
-        power_row = QWidget()
-        ph = QHBoxLayout(power_row)
-        ph.setContentsMargins(10, 0, 10, 14)
-        ph.setSpacing(6)
-        # 直接取翻译结果：侧栏这行只有 176px（标题 + 状态 + 开关并排），
-        # 等控件树的遍历来翻会晚一步，中间那一瞬是「总开关 已开启」。
-        self.power_title = QLabel(i18n.t("总开关"))
-        self.power_title.setStyleSheet(
-            f"color:{theme.TEXT2}; font-size:12px; font-weight:600;"
-            "background:transparent;")
-        self.power_state = QLabel("")
-        self.power_state.setStyleSheet(
-            "font-size:10px; background:transparent;")
-        self.power_switch = PowerSwitch(power.on())
-        self.power_switch.toggled.connect(self._on_power_toggled)
-        ph.addWidget(self.power_title)
-        ph.addWidget(self.power_state)
-        ph.addStretch(1)
-        ph.addWidget(self.power_switch)
-        self._sync_power_label(power.on())
-        self._power_row = power_row
-        self._power_lay = ph
-        v.addWidget(power_row)
-
-        self._nav_cap = QLabel("功能")
-        cap = self._nav_cap
-        cap.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; letter-spacing:1.4px;"
-            "padding:0 10px 8px 10px;"
-        )
-        v.addWidget(cap)
-
-        self.nav_buttons: list[NavItem] = []
-        for i, (key, title, _sub) in enumerate(PAGES):
-            btn = NavItem(title, NAV_EMOJI[key])
-            btn.clicked.connect(lambda idx=i: self._switch_page(idx))
-            v.addWidget(btn)
-            v.addSpacing(2)
-            self.nav_buttons.append(btn)
-
-        v.addStretch(1)
-
-        foot = QWidget()
-        fv = QVBoxLayout(foot)
-        fv.setContentsMargins(6, 12, 6, 0)
-        fv.setSpacing(0)
-        fv.addWidget(hline())
-        self._foot_keys: dict[str, QLabel] = {}
-        for name, key in (
-            ("录制 / 开始", "record"),
-            ("回放 / 停止", "play"),
-            ("紧急停止", "stop"),
-        ):
-            r = QWidget()
-            rh = QHBoxLayout(r)
-            rh.setContentsMargins(0, 6, 0, 6)
-            n = QLabel(name)
-            n.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
-            k = QLabel("—")
-            k.setStyleSheet(
-                f"color:{theme.TEXT2}; font-size:10px; font-family:{theme.MONO};"
-                f"background:{theme.HOVER}; border-radius:5px; padding:1px 6px;"
-            )
-            rh.addWidget(n)
-            rh.addStretch(1)
-            rh.addWidget(k)
-            fv.addWidget(r)
-            self._foot_keys[key] = k
-        v.addWidget(foot)
-        self._foot = foot
-        return side
-
-    # ------------------------------------------------------------------
-    # 顶部：只留标题 + 窗口按钮
+    # 顶部：一条安静的拖拽区 + 窗口按钮；页面大标题另在 _build_page_header
     # ------------------------------------------------------------------
     def _build_topbar(self) -> QWidget:
         bar = WindowTitleBar(self)
         bar.setObjectName("TopBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setFixedHeight(70)
+        bar.setFixedHeight(66)
 
         h = QHBoxLayout(bar)
-        h.setContentsMargins(26, 0, 14, 0)
+        h.setContentsMargins(28, 0, 12, 0)
         h.setSpacing(8)
+        self._topbar_lay = h
 
-        left = QVBoxLayout()
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(3)
-        self.title_label = QLabel("连点器")
-        self.title_label.setObjectName("H1")
-        self.sub_label = QLabel("")
-        self.sub_label.setObjectName("Sub")
-        left.addWidget(self.title_label)
-        left.addWidget(self.sub_label)
+        # 品牌位：用户的小胖孩子照片，不再用替身几何标记
+        self._brand_logo = BrandLogo(40)
+        h.addWidget(self._brand_logo)
 
-        h.addLayout(left, 1)
+        brand_text = QWidget()
+        bv = QVBoxLayout(brand_text)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(0)
+        b = QLabel("O_X 宏")
+        b.setObjectName("Brand")
+        s = QLabel(i18n.t("本地宏工作室"))
+        s.setObjectName("BrandSub")
+        bv.addWidget(b)
+        bv.addWidget(s)
+        self._brand_text = brand_text
+        h.addWidget(brand_text)
+        h.addSpacing(18)
+
+        # 工作台：四个横向页签 + 右侧设置
+        nav = QWidget()
+        nh = QHBoxLayout(nav)
+        nh.setContentsMargins(0, 0, 0, 0)
+        nh.setSpacing(2)
+        self.nav_buttons: list[NavItem] = [None] * len(PAGES)  # type: ignore[list-item]
+        for i in (0, 1, 2, 4):
+            key, title, _sub = PAGES[i]
+            btn = NavItem(i18n.t(title), NAV_ICON.get(key, "dot"))
+            btn.setFixedHeight(38)
+            btn.setToolTip(i18n.t(title))
+            btn.clicked.connect(lambda idx=i: self._switch_page(idx))
+            nh.addWidget(btn)
+            self.nav_buttons[i] = btn
+        h.addWidget(nav)
+        h.addStretch(1)
+
+        def vline() -> QFrame:
+            f = QFrame()
+            f.setFixedSize(1, 22)
+            f.setStyleSheet(f"background:{theme.LINE}; border:none;")
+            return f
+
+        h.addWidget(vline())
         h.addSpacing(4)
+
+        # 总开关：让「现在能不能开始」始终在视线里
+        power_box = QWidget()
+        ph = QHBoxLayout(power_box)
+        ph.setContentsMargins(0, 0, 0, 0)
+        ph.setSpacing(8)
+        power_text = QWidget()
+        pv = QVBoxLayout(power_text)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.setSpacing(0)
+        self.power_title = QLabel(i18n.t("总开关"))
+        self.power_title.setStyleSheet(
+            f"color:{theme.TEXT}; font-size:12px; font-weight:600;"
+            "background:transparent; border:none;")
+        self.power_state = QLabel("")
+        self.power_state.setStyleSheet(
+            "font-size:11px; background:transparent; border:none;")
+        pv.addWidget(self.power_title)
+        pv.addWidget(self.power_state)
+        self._power_text = power_text
+        ph.addWidget(power_text)
+        # 总开关旁的键位提示：这一把键随时能开关，别让它藏进设置页
+        self.power_key = QLabel(power.hotkey().label)
+        self.power_key.setAlignment(Qt.AlignCenter)
+        self.power_key.setFixedHeight(24)
+        self.power_key.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.power_key.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:10px; font-family:{theme.MONO};"
+            f"background:{theme.CARD}; border:1px solid {theme.LINE};"
+            "border-radius:7px; padding:2px 7px;"
+        )
+        self.power_key.setToolTip(i18n.t("总开关快捷键"))
+        ph.addWidget(self.power_key)
+        self.power_switch = PowerSwitch(power.on())
+        self.power_switch.toggled.connect(self._on_power_toggled)
+        ph.addWidget(self.power_switch)
+        self._power_lay = ph
+        self._sync_power_label(power.on())
+        h.addWidget(power_box)
+        h.addWidget(vline())
+
+        # 设置：和四个工作台入口同一套语言
+        key, title, _sub = PAGES[3]
+        settings_btn = NavItem(i18n.t(title), NAV_ICON.get(key, "sliders"))
+        settings_btn.setFixedHeight(38)
+        settings_btn.setToolTip(i18n.t(title))
+        settings_btn.clicked.connect(lambda: self._switch_page(3))
+        self.nav_buttons[3] = settings_btn
+        h.addWidget(settings_btn)
+        h.addSpacing(2)
+
         # 三个按钮都是手绘线条，不依赖字体字形，缩放到 125% / 150% 也不会糊
         self.btn_min = WinButton("min")
         self.btn_max = WinButton("max")
@@ -1327,10 +1313,75 @@ class MainWindow(QWidget):
 
         return bar
 
+    def _build_page_header(self) -> QWidget:
+        """页面标题区：面包屑 + 宋体大标题 + 说明，右侧是当前键位提示。"""
+        box = QWidget()
+        box.setObjectName("PageHeader")
+        box.setAttribute(Qt.WA_StyledBackground, True)
+        self._page_header = box
+        outer = QHBoxLayout(box)
+        outer.setContentsMargins(40, 4, 40, 18)
+        outer.setSpacing(16)
+        self._header_v = outer
+
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(2)
+        self.crumb_label = QLabel("工作台  /  连点器")
+        self.crumb_label.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; letter-spacing:0.5px;"
+            "background:transparent;")
+        self.title_label = QLabel("连点器")
+        self.title_label.setObjectName("H1")
+        self.sub_label = QLabel("")
+        self.sub_label.setObjectName("Sub")
+        left.addWidget(self.crumb_label)
+        left.addWidget(self.title_label)
+        left.addWidget(self.sub_label)
+        outer.addLayout(left, 1)
+
+        # 键位提示跟着配置实时更新，不再藏在侧栏底部的便签里
+        hint_box = QWidget()
+        hv = QVBoxLayout(hint_box)
+        hv.setContentsMargins(0, 0, 0, 4)
+        hv.setSpacing(3)
+        cap = QLabel(i18n.t("快捷键"))
+        cap.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+        hv.addWidget(cap, 0, Qt.AlignRight)
+        keys_row = QHBoxLayout()
+        keys_row.setContentsMargins(0, 0, 0, 0)
+        keys_row.setSpacing(12)
+        self._foot_keys: dict[str, QLabel] = {}
+        for name, key in (("录制", "record"), ("回放", "play"), ("急停", "stop")):
+            pair = QWidget()
+            pr = QHBoxLayout(pair)
+            pr.setContentsMargins(0, 0, 0, 0)
+            pr.setSpacing(5)
+            n = QLabel(i18n.t(name))
+            n.setStyleSheet(
+                f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+            k = QLabel("—")
+            k.setAlignment(Qt.AlignCenter)
+            k.setMinimumWidth(30)
+            k.setStyleSheet(
+                f"color:{theme.TEXT2}; font-size:10px; font-family:{theme.MONO};"
+                f"background:{theme.CARD}; border:1px solid {theme.LINE};"
+                "border-radius:7px; padding:2px 7px;"
+            )
+            pr.addWidget(n)
+            pr.addWidget(k)
+            keys_row.addWidget(pair)
+            self._foot_keys[key] = k
+        hv.addLayout(keys_row)
+        self._foot = hint_box
+        outer.addWidget(hint_box, 0, Qt.AlignBottom)
+        return box
+
     def _on_language_changed(self, lang: str) -> None:
-        """切语言后重建界面，让所有文案重新走一遍翻译。"""
-        self.rebuild()
-        # 托盘菜单是顶层 QMenu，不在 rebuild 的控件树里，得单独重建
+        """切语言后分帧重建界面（定格旧画面 → 重建当前页 → 淡出）。"""
+        self.rebuild_animated()
+        # 托盘菜单是顶层 QMenu，不在重建的控件树里，得单独重建
         self._rebuild_tray_menu()
         self._toast_msg("界面语言已切换为 English" if lang == "en"
                         else "界面语言已切换为中文")
@@ -1398,6 +1449,7 @@ class MainWindow(QWidget):
             self.stack.addWidget(QWidget())   # 占位，切到时替换
         self._built_pages: set[int] = set()
         self._building: set[int] = set()
+        self._page_gen = getattr(self, "_page_gen", 0) + 1
         return self.stack
 
     def _ensure_page(self, index: int) -> None:
@@ -1416,13 +1468,16 @@ class MainWindow(QWidget):
         if index in building:
             return
         building.add(index)
-        QTimer.singleShot(0, lambda: self._build_page(index))
+        gen = getattr(self, "_page_gen", 0)
+        QTimer.singleShot(0, lambda: self._build_page(index, gen))
 
-    def _build_page(self, index: int) -> None:
+    def _build_page(self, index: int, gen: int | None = None) -> None:
         """真正构造第 index 页并替换占位页（幂等）。"""
         building = getattr(self, "_building", None)
         if building is not None:
             building.discard(index)
+        if gen is not None and gen != getattr(self, "_page_gen", 0):
+            return
         if not hasattr(self, "stack") or index in getattr(self, "_built_pages", set()):
             return
         if index < 0 or index >= self.stack.count():
@@ -1439,6 +1494,9 @@ class MainWindow(QWidget):
             except Exception:
                 was_playing = False
         try:
+            # 构建 + 插入期间冻结页面栈重绘：新控件树会触发多次中间态布局，
+            # 全部画出来再扔掉纯属浪费，一次冻结能省掉几十毫秒。
+            self.stack.setUpdatesEnabled(False)
             page = self._make_page(index)
             if page is None:
                 return
@@ -1473,6 +1531,10 @@ class MainWindow(QWidget):
                 self._first_ready_sent = True
                 QTimer.singleShot(0, self.first_ready.emit)
         finally:
+            try:
+                self.stack.setUpdatesEnabled(True)
+            except RuntimeError:
+                pass
             if was_playing and wp is not None and hasattr(wp, "resume_after_build"):
                 try:
                     wp.resume_after_build()
@@ -1484,8 +1546,7 @@ class MainWindow(QWidget):
         if hasattr(self, "page_scripts") and hasattr(self, "page_macro"):
             self.page_scripts.set_reserved_hotkeys(self.page_macro.reserved_tokens())
 
-    @staticmethod
-    def _wrap_scroll(page: QWidget) -> QWidget:
+    def _wrap_scroll(self, page: QWidget) -> QWidget:
         sa = QScrollArea()
         sa.setWidgetResizable(True)
         sa.setFrameShape(QFrame.NoFrame)
@@ -1505,11 +1566,15 @@ class MainWindow(QWidget):
         holder = QWidget()
         holder.setAttribute(Qt.WA_StyledBackground, False)
         lay = QVBoxLayout(holder)
-        lay.setContentsMargins(24, 10, 24, 10)
+        lay.setContentsMargins(36, 2, 36, 28)
         lay.addWidget(page)
+        self._scroll_layouts.append(lay)
         sa.setWidget(holder)
         return sa
 
+    # ------------------------------------------------------------------
+    # 状态栏：唯一的状态显示位置
+    # ------------------------------------------------------------------
     # ------------------------------------------------------------------
     # 状态栏：唯一的状态显示位置
     # ------------------------------------------------------------------
@@ -1517,45 +1582,54 @@ class MainWindow(QWidget):
         bar = QWidget()
         bar.setObjectName("StatusBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setFixedHeight(36)
+        bar.setFixedHeight(34)
 
         h = QHBoxLayout(bar)
-        h.setContentsMargins(24, 0, 10, 0)
-        h.setSpacing(9)
+        h.setContentsMargins(34, 0, 14, 0)
+        h.setSpacing(7)
+        self._status_lay = h
 
         self.dot = QLabel()
-        self.dot.setFixedSize(7, 7)
-        self.dot.setStyleSheet(f"background:{theme.TEXT3}; border-radius:3.5px;")
+        self.dot.setFixedSize(6, 6)
+        self.dot.setStyleSheet(f"background:{theme.TEXT3}; border-radius:3px;")
 
         self.st_state = QLabel("空闲")
         self.st_state.setStyleSheet(
-            f"color:{theme.TEXT2}; font-size:12px; font-weight:600;"
+            f"color:{theme.TEXT2}; font-size:11px; font-weight:600;"
         )
         self.st_count = QLabel("0")
         self.st_count.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:12px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:11px; font-weight:600;"
         )
         self.st_loop = QLabel("0 / 1")
         self.st_loop.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:12px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:11px; font-weight:600;"
         )
         self.st_speed = QLabel("1.0x")
         self.st_speed.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:12px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:11px; font-weight:600;"
         )
 
         h.addWidget(self.dot)
         h.addWidget(self.st_state)
+        h.addSpacing(4)
         for name, widget in (("事件", self.st_count),
                              ("循环", self.st_loop),
                              ("速度", self.st_speed)):
-            h.addWidget(self._sep())
-            h.addWidget(mono(name, theme.TEXT3, 11))
+            sep = QLabel("·")
+            sep.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+            lab = QLabel(name)
+            lab.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+            h.addWidget(sep)
+            h.addWidget(lab)
             h.addWidget(widget)
         h.addStretch(1)
 
-        right = QLabel(f"{theme.current().name} · v{__version__} · {__release_name__}")
-        right.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};")
+        brand_name = "O_X Macro" if self._en else __release_name__
+        theme_name = theme.current().en.title() if self._en else theme.current().name
+        right = QLabel(f"{brand_name}  ·  {theme_name}  ·  v{__version__}")
+        right.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:10px; letter-spacing:0.3px; background:transparent;")
         h.addWidget(right)
 
         grip = QSizeGrip(bar)
@@ -1566,7 +1640,7 @@ class MainWindow(QWidget):
     @staticmethod
     def _sep() -> QWidget:
         s = QFrame()
-        s.setFixedSize(1, 11)
+        s.setFixedSize(1, 10)
         s.setStyleSheet(f"background:{theme.LINE2}; border:none;")
         return s
 
@@ -1582,6 +1656,10 @@ class MainWindow(QWidget):
         _key, title, sub = PAGES[index]
         self.title_label.setText(i18n.t(title))
         self.sub_label.setText(i18n.t(sub))
+        if hasattr(self, "crumb_label"):
+            self.crumb_label.setText(
+                f"{i18n.t('工作台')}   /   {i18n.t(title)}")
+        self._animate_header()
         # 页面首次切到时才构建控件，事件过滤器未必覆盖到全部；
         # 切页后补一次翻译，保证英文模式没有中文残留。
         # 只翻当前页：其它页在构建时已翻过，全窗口重扫纯属白烧 30ms。
@@ -1590,25 +1668,69 @@ class MainWindow(QWidget):
             if page is not None:
                 self._translate_tree(page)
 
+    def _animate_header(self) -> None:
+        """切页时让标题轻轻浮现：只动 40px 高的标题区，开销可以忽略。"""
+        box = getattr(self, "_page_header", None)
+        if box is None:
+            return
+        try:
+            if getattr(self, "_header_effect", None) is None or \
+                    self._header_effect.parent() is not box:
+                self._header_effect = QGraphicsOpacityEffect(box)
+                self._header_effect.setOpacity(1.0)
+                box.setGraphicsEffect(self._header_effect)
+                self._header_anim = QPropertyAnimation(
+                    self._header_effect, b"opacity", self)
+                self._header_anim.setDuration(200)
+                self._header_anim.setEasingCurve(QEasingCurve.OutCubic)
+                self._header_anim.finished.connect(self._clear_header_effect)
+            self._header_anim.stop()
+            self._header_effect.setOpacity(0.0)
+            self._header_anim.setStartValue(0.0)
+            self._header_anim.setEndValue(1.0)
+            self._header_anim.start()
+        except RuntimeError:
+            pass
+
+    def _clear_header_effect(self) -> None:
+        """动画结束立刻卸掉透明度位图：常驻 OffscreenEffect 会把中文标题糊掉。"""
+        box = getattr(self, "_page_header", None)
+        if box is not None and getattr(self, "_header_effect", None) is not None:
+            try:
+                box.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+        self._header_effect = None
+        self._header_anim = None
+
     def _set_state(self, text: str, active: bool = False) -> None:
         color = theme.ACCENT if active else theme.TEXT2
         # 底栏状态是运行时反复重设的（空闲 / 录制中 / 回放中），
         # 不走 _translate_tree 的兜底，必须当场翻。
         self.st_state.setText(i18n.t(text))
         self.st_state.setStyleSheet(
-            f"color:{color}; font-size:12px; font-weight:600;"
+            f"color:{color}; font-size:11px; font-weight:600;"
         )
         self.dot.setStyleSheet(
-            f"background:{color}; border-radius:3.5px;"
+            f"background:{color}; border-radius:3px;"
         )
 
     def _sync_foot_keys(self) -> None:
-        if not hasattr(self, "_foot_keys") or "page_macro" not in self.__dict__:
+        if not hasattr(self, "_foot_keys"):
             return
+        macro = self.__dict__.get("page_macro")
+        if macro is not None:
+            labels = {key: macro.bind_label(key) for key in self._foot_keys}
+        else:
+            # 未去过宏页时也从已保存的键位读出，侧栏不再是一排「—」。
+            from .pages.page_macro import _load_saved
+            binds = _load_saved()["binds"]
+            labels = {key: bind.label for key, bind in binds.items()}
         for key, label in self._foot_keys.items():
-            text = self.page_macro.bind_label(key)
-            if text:
-                label.setText(text)
+            text = labels.get(key, "") or i18n.t("未绑定")
+            label.setText(text)
+            label.ensurePolished()
+            label.setMinimumWidth(max(30, label.sizeHint().width()))
 
     # ------------------------------------------------------------------
     # 录制 / 脚本库的联动

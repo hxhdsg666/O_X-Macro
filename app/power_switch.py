@@ -85,6 +85,14 @@ class PowerSwitch(QWidget):
         self.set_on(not self._on, emit=True)
 
     # -- 交互 ------------------------------------------------------------
+    def mousePressEvent(self, event) -> None:      # noqa: N802
+        # 必须吃掉 press，否则事件冒泡到 WindowTitleBar 会开始拖窗，
+        # 释放被系统拖拽循环吞掉 —— 表现就是「点总开关没反应」。
+        if event.button() == Qt.LeftButton:
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:      # noqa: N802
         if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.toggle()
@@ -108,11 +116,11 @@ class PowerSwitch(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         t = self._pos
 
-        # 轨道：断开时偏灰，闭合时主题色；hover 稍微提亮
+        # 轨道：断开时是纸槽，闭合时是墨色（深色主题自动反相成浅色）
         off = QColor(theme.INSET)
         off.setAlpha(255)
         edge = QColor(theme.LINE2 if self._hover else theme.LINE)
-        on = QColor(theme.ACCENT)
+        on = QColor(theme.TEXT)
         track = _blend(off, on, t)
 
         rect = QRectF(1.0, 3.0, self.width() - 2.0, self.height() - 6.0)
@@ -121,31 +129,23 @@ class PowerSwitch(QWidget):
         p.setBrush(track)
         p.drawRoundedRect(rect, radius, radius)
 
-        # 闭合时轨道右侧留一点光晕，断开时没有——视觉上区分"通电"
-        if t > 0.02:
-            glow = QColor(on)
-            glow.setAlpha(round(40 * t))
-            p.setPen(Qt.NoPen)
-            p.setBrush(glow)
-            p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5),
-                              radius - 1.5, radius - 1.5)
-
         # 滑块：留 3px 边距，行程 = 宽 - 直径 - 6
         d = rect.height() - 5.0
         x = rect.left() + 2.5 + (rect.width() - d - 5.0) * t
         knob = QRectF(x, rect.center().y() - d / 2.0, d, d)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFFFF") if t > 0.5 else QColor(theme.TEXT2))
+        k_off = QColor(theme.CARD if theme.IS_LIGHT else theme.TEXT3)
+        k_on = QColor(theme.BG)
+        p.setBrush(_blend(k_off, k_on, t))
         p.drawEllipse(knob)
 
         # 中心小符号：闭合=实心点（通电），断开=短横（断开）
         center = knob.center()
         if t > 0.55:
-            dot = QColor(theme.ACCENT)
-            p.setBrush(dot)
+            p.setBrush(QColor(theme.TEXT))
             p.drawEllipse(center, 2.2, 2.2)
         else:
-            p.setPen(QPen(QColor(theme.INSET), 1.6))
+            p.setPen(QPen(QColor(theme.TEXT3), 1.6))
             p.drawLine(int(center.x() - 2.4), int(center.y()),
                        int(center.x() + 2.4), int(center.y()))
         p.end()

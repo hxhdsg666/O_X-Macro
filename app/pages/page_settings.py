@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __release_name__, __version__, config, i18n, sysdlg, theme
-from ..core import backup, feedback, hotkeys, unified
+from ..core import autostart, backup, feedback, hotkeys, power, unified
 from ..widgets import Card, LineTabs, Segmented, SliderRow, Switch, hline, icon_badge
 from ._common import (BindField, form_row, form_row_wide, left_output_guard,
                        ruled, switch_row)
@@ -20,27 +20,20 @@ def _form_row(title: str, hint: str, right: QWidget) -> QWidget:
     """左标题+说明，右侧控件的表单行。"""
     w = QWidget()
     h = QHBoxLayout(w)
-    h.setContentsMargins(0, 8, 0, 8)
+    h.setContentsMargins(0, 9, 0, 9)
     h.setSpacing(12)
 
     box = QVBoxLayout()
     box.setContentsMargins(0, 0, 0, 0)
     box.setSpacing(3)
-    head = QWidget()
-    hh = QHBoxLayout(head)
-    hh.setContentsMargins(0, 0, 0, 0)
-    hh.setSpacing(8)
-    hh.addWidget(icon_badge(title))
     t = QLabel(title)
-    t.setStyleSheet(f"color:{theme.TEXT}; font-size:13px;")
-    hh.addWidget(t)
-    hh.addStretch(1)
-    box.addWidget(head)
+    t.setObjectName("FieldLabel")
+    box.addWidget(t)
     if hint:
         d = QLabel(hint)
+        d.setObjectName("FieldHint")
         d.setWordWrap(True)
         d.setMinimumWidth(0)
-        d.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
         box.addWidget(d)
 
     h.addLayout(box, 1)
@@ -86,9 +79,20 @@ class ThemeSwatch(QWidget):
         super().__init__(parent)
         self._t = t
         self._selected = selected
-        self.setFixedHeight(52)
-        self.setMinimumWidth(74)
+        self._hover = False
+        self.setFixedHeight(58)
+        self.setMinimumWidth(78)
         self.setCursor(Qt.PointingHandCursor)
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -101,43 +105,52 @@ class ThemeSwatch(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
 
-        # 底板
+        # 底板：选中用墨色描边，不占用强调色；强调色只留在迷你预览的圆点里
         p.setBrush(QColor(t.bg))
         if self._selected:
-            p.setPen(QPen(QColor(t.accent), 2))
+            p.setPen(QPen(QColor(t.text), 1.6))
+        elif self._hover:
+            p.setPen(QPen(theme.qc(t.text3), 1.2))
         else:
             p.setPen(QPen(theme.qc(t.line2), 1))
-        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 13, 13)
+        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 14, 14)
 
-        # 迷你卡片 + 两个色点
+        # 一张微型纸卡 + 一道墨线 + 一个强调色圆点，比两个彩点更像这个产品的界面
         p.setPen(Qt.NoPen)
+        p.setPen(QPen(theme.qc(t.line), 1))
         p.setBrush(QColor(t.card))
-        p.drawRoundedRect(QRectF(10, 7, w - 20, 20), 7, 7)
+        p.drawRoundedRect(QRectF(9.5, 7.5, w - 19, 20), 6, 6)
+        p.setPen(Qt.NoPen)
         p.setBrush(QColor(t.accent))
-        p.drawEllipse(QPointF(22, 17), 3.8, 3.8)
-        p.setBrush(QColor(t.danger))
-        p.drawEllipse(QPointF(34.5, 17), 3.0, 3.0)
+        p.drawEllipse(QPointF(19, 17.5), 3.2, 3.2)
+        line = QColor(t.text)
+        line.setAlpha(70)
+        p.setBrush(line)
+        p.drawRoundedRect(QRectF(27, 14, max(12, w - 54), 3), 1.5, 1.5)
+        line.setAlpha(34)
+        p.setBrush(line)
+        p.drawRoundedRect(QRectF(27, 20, max(8, w - 68), 3), 1.5, 1.5)
 
         # 名称
         f = QFont(theme.FONT.strip('"'))
         f.setPixelSize(11)
-        f.setWeight(QFont.DemiBold)
+        f.setWeight(QFont.DemiBold if self._selected else QFont.Medium)
         p.setFont(f)
         p.setPen(QColor(t.text))
         # 主题名是自绘文字，i18n 遍历控件树翻不到；英文直接用主题自带
         # 的 en 名（DAYLIGHT → Daylight），别指望词库里刚好有「晨白」。
         label = (str(t.en).title() if i18n.is_en() else t.name)
-        p.drawText(QRectF(11, 30, w - 40, 18),
+        p.drawText(QRectF(11, 31, w - 38, 18),
                    Qt.AlignLeft | Qt.AlignVCenter, label)
 
         # 选中勾
         if self._selected:
-            pen = QPen(QColor(t.accent), 1.8)
+            pen = QPen(QColor(t.text), 1.8)
             pen.setCapStyle(Qt.RoundCap)
             pen.setJoinStyle(Qt.RoundJoin)
             p.setPen(pen)
-            p.drawLine(QPointF(w - 21, 39), QPointF(w - 17, 43))
-            p.drawLine(QPointF(w - 17, 43), QPointF(w - 10, 34))
+            p.drawLine(QPointF(w - 22, 40), QPointF(w - 18, 44))
+            p.drawLine(QPointF(w - 18, 44), QPointF(w - 11, 35))
 
 
 class SettingsPage(QWidget):
@@ -146,7 +159,8 @@ class SettingsPage(QWidget):
     on_top_changed = Signal(bool)
     tray_changed = Signal(bool)         # 最小化时是否收进系统托盘
     unified_changed = Signal()          # 统一触发配置变了，主窗要重新挂监听
-    unified_capture = Signal(bool)      # 绑定过程中暂停全局监听
+    unified_capture = Signal(bool)      # 绑定过程中暂停全局监听（含总开关热键）
+    power_hotkey_changed = Signal()     # 总开关键位变了，主窗要重新挂常驻监听
     restore_requested = Signal()        # 应急恢复：走主窗的统一下场流程
     wallpaper_changed = Signal()        # 壁纸设置变了，主窗刷新壁纸层
     wallpaper_error = Signal(str)       # 壁纸操作错误/提示
@@ -163,29 +177,42 @@ class SettingsPage(QWidget):
         self._vol_preview.setInterval(180)
         self._vol_preview.timeout.connect(feedback.preview)
 
-        # 顶层：常规 / 壁纸引擎 两个页签。壁纸引擎对齐原插件五个子页签，
-        # 但用项目现有控件与主题，切页不重建、不闪。
+        # 顶层三页：外观 / 运行 / 壁纸引擎。原先所有分组挤在一张长页里，
+        # 现在把最常改的「外观」单独成页，运行设置两列摆放，页面不再过密。
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(12)
-        self.settings_tabs = LineTabs(
-            [("⊞", "常规"), ("▧", "壁纸引擎")], parent=self)
+        outer.setSpacing(8)
+        self.settings_tabs = LineTabs(["外观", "运行", "壁纸引擎"], parent=self)
         outer.addWidget(self.settings_tabs)
         self.settings_stack = QStackedWidget()
         outer.addWidget(self.settings_stack, 1)
-        self.settings_tabs.changed.connect(self.settings_stack.setCurrentIndex)
+        self.settings_tabs.changed.connect(self._on_settings_tab)
 
-        general = QWidget()
-        root = QVBoxLayout(general)
-        root.setContentsMargins(0, 0, 0, 0)
+        self.settings_stack.addWidget(self._build_appearance_tab())
+        self.settings_stack.addWidget(self._build_runtime_tab())
+
+        # 壁纸引擎页首次点开时才构建：它带 4 个滚动区、上百个控件，
+        # 一上来就建要 250ms+，而多数人打开设置只看外观。
+        self.wallpaper_page = None
+        self._wp_placeholder = QWidget()
+        self.settings_stack.addWidget(self._wp_placeholder)
+        self._apply_runtime_narrow(self.width() < 840)
+        self._reflow_themes(9 if self.width() >= 820 else 5)
+
+    # ------------------------------------------------------------------
+    # 外观页：主题、强调色、语言
+    # ------------------------------------------------------------------
+    def _build_appearance_tab(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 4, 0, 0)
         root.setSpacing(14)
-        self.settings_stack.addWidget(general)
 
-        # ---------------- 外观 ----------------
         look = Card("外观", "点击色卡即时切换")
         grid = QGridLayout()
-        grid.setContentsMargins(0, 2, 0, 0)
-        grid.setSpacing(6)
+        grid.setContentsMargins(0, 4, 0, 2)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
         self._theme_grid = grid
         self._theme_swatches: list[ThemeSwatch] = []
         self._theme_cols = 0
@@ -194,49 +221,71 @@ class SettingsPage(QWidget):
             sw.clicked.connect(self.theme_requested.emit)
             self._theme_swatches.append(sw)
         look.body().addLayout(grid)
+        look.body().addWidget(hline())
 
-        # 调色盘：预设 + 自定义，主色一改按钮/光晕/轨迹一起走
         palette = QHBoxLayout()
-        palette.setContentsMargins(0, 4, 0, 0)
-        palette.setSpacing(5)
+        palette.setContentsMargins(0, 2, 0, 0)
+        palette.setSpacing(8)
+        pal_text = QVBoxLayout()
+        pal_text.setContentsMargins(0, 0, 0, 0)
+        pal_text.setSpacing(2)
         lb_pal = QLabel("主色调")
-        lb_pal.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
-        palette.addWidget(lb_pal)
+        lb_pal.setObjectName("FieldLabel")
+        pal_hint = QLabel("只用于状态、数据与焦点，其余保持墨色")
+        pal_hint.setObjectName("FieldHint")
+        pal_text.addWidget(lb_pal)
+        pal_text.addWidget(pal_hint)
+        palette.addLayout(pal_text)
+        palette.addSpacing(12)
         self._accent_dots: list[QPushButton] = []
         for color, tip in (
-            ("", "跟随主题默认色"), ("#8B7CF6", "雾紫"), ("#6B9BFF", "钢蓝"),
-            ("#4FD1A5", "松绿"), ("#F08CB0", "樱粉"), ("#F0A45C", "暖橙"),
-            ("#E8526B", "绛红"),
+            ("", "跟随主题默认色"), ("#2451D8", "钴蓝"), ("#1F7A55", "松绿"),
+            ("#B24A6C", "玫粉"), ("#E58B32", "暖橙"), ("#C23A30", "朱红"),
         ):
             b = QPushButton()
-            b.setFixedSize(20, 20)
+            b.setFixedSize(26, 26)
             b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(tip)
+            b.setToolTip(i18n.t(tip))
             b.setProperty("accent", color)
             b.clicked.connect(lambda _=False, c=color: self.accent_requested.emit(c))
             palette.addWidget(b)
             self._accent_dots.append(b)
         btn_pick = QPushButton("自定义…")
-        btn_pick.setFixedHeight(24)
+        btn_pick.setProperty("variant", "ghost")
+        btn_pick.setProperty("compact", True)
+        btn_pick.setFixedHeight(30)
         btn_pick.setCursor(Qt.PointingHandCursor)
         btn_pick.setToolTip(i18n.t("打开系统调色盘选任意主色"))
         btn_pick.clicked.connect(self._on_pick_accent)
+        self._btn_pick = btn_pick
+        palette.addSpacing(4)
         palette.addWidget(btn_pick)
         palette.addStretch(1)
         look.body().addLayout(palette)
         self._sync_accent_dots()
         root.addWidget(look)
 
-        # ---------------- 语言 ----------------
-        lang_card = Card("界面语言", "中文为默认；英文便于 GitHub 上交流")
+        lang_card = Card("界面语言", "切换后界面立即重建")
         lg = lang_card.body()
         self.seg_lang = Segmented(["中文", "English"],
                                   1 if i18n.is_en() else 0)
-        lg.addWidget(_form_row("显示语言", "切换后界面立即重建", self.seg_lang))
+        self.seg_lang.setFixedWidth(180)
+        lg.addWidget(_form_row("显示语言", "中文为默认；英文便于 GitHub 上交流",
+                               self.seg_lang))
         self.seg_lang.changed.connect(self._on_lang_changed)
         root.addWidget(lang_card)
+        root.addStretch(1)
+        return page
 
-        # ---------------- 左右两列 ----------------
+    # ------------------------------------------------------------------
+    # 运行页：统一触发 / 提示 / 运行 / 关于
+    # ------------------------------------------------------------------
+    def _build_runtime_tab(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 4, 0, 0)
+        root.setSpacing(0)
+
         cols = QBoxLayout(QBoxLayout.LeftToRight)
         cols.setContentsMargins(0, 0, 0, 0)
         cols.setSpacing(14)
@@ -245,16 +294,53 @@ class SettingsPage(QWidget):
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(14)
+        left.addWidget(self._build_unified_card())
+        left.addWidget(self._build_feedback_card())
+        left.addStretch(1)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(14)
 
         run = Card("运行")
         rb = run.body()
         rb.setSpacing(0)
+
+        # 总开关热键：常驻监听，关掉时也能用它重新打开。绑到已占用的键
+        # 会走 hotkeys.conflicts() 提示，和录制/回放/统一触发同一套规则。
+        self.power_bind = BindField(power.hotkey(), "绑定总开关键",
+                                    "按一下切换总开关；关掉时也能用它打开")
+        self.power_bind.setFixedWidth(212)
+        self.power_bind.bind_changed.connect(self._on_power_bind)
+        self.power_bind.capture_started.connect(
+            lambda: self.unified_capture.emit(True))
+        self.power_bind.capture_finished.connect(
+            lambda: self.unified_capture.emit(False))
+        rb.addWidget(_form_row("总开关键", "一键切换总开关，关着也能按开",
+                               self.power_bind))
+
+        self.power_note = QLabel()
+        self.power_note.setWordWrap(True)
+        self.power_note.setStyleSheet(f"font-size:11px; color:{theme.TEXT3};")
+        rb.addWidget(self.power_note)
+        self._sync_power_note()
+        rb.addWidget(hline())
 
         self.sw_on_top = Switch(bool(config.get("on_top", False)))
         self.sw_on_top.toggled.connect(self._on_top_toggled)
         rb.addWidget(_form_row("窗口置顶", "面板一直压在别的窗口上",
                                self.sw_on_top))
         rb.addWidget(hline())
+
+        # 开机自启动：直接读写 HKCU Run 项，和安装程序的「开机自启动」勾选同一处；
+        # 状态以注册表实际值为准（安装时可能已经写入）。非 Windows 不显示这一行。
+        self.sw_autostart = None
+        if autostart.supported():
+            self.sw_autostart = Switch(autostart.is_enabled())
+            self.sw_autostart.toggled.connect(self._on_autostart_toggled)
+            rb.addWidget(_form_row("开机自启动", "登录 Windows 后自动启动 O_X 宏",
+                                   self.sw_autostart))
+            rb.addWidget(hline())
 
         self.sw_tray = Switch(bool(config.get("minimize_to_tray", True)))
         self.sw_tray.toggled.connect(self._on_tray_toggled)
@@ -276,7 +362,7 @@ class SettingsPage(QWidget):
         )
         self.btn_restore = QPushButton("恢复")
         self.btn_restore.setCursor(Qt.PointingHandCursor)
-        self.btn_restore.setFixedSize(58, 28)
+        self.btn_restore.setFixedSize(76, 30)
         self.btn_restore.setToolTip(i18n.t("把最近一份备份写回来，并重载界面"))
         self.btn_restore.setStyleSheet(
             f"QPushButton{{background:{theme.HOVER}; border:none; border-radius:8px;"
@@ -291,22 +377,15 @@ class SettingsPage(QWidget):
         rh.addWidget(self.restore_label)
         rh.addWidget(self.btn_restore)
         rb.addWidget(_form_row("应急恢复", "Alt + 回车 也能随时恢复", restore_box))
-
-        # 左：统一触发 + 运行；右：提示 + 关于
-        left.addWidget(self._build_unified_card())
-        left.addWidget(run)
-        left.addStretch(1)
-
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(14)
+        right.addWidget(run)
 
         about = Card("关于")
         ab = about.body()
         ab.setSpacing(0)
         for i, (k, v) in enumerate(
             (
-                ("版本", f"v{__version__} · {__release_name__}"),
+                ("版本", f"v{__version__} · "
+                         + ("O_X Macro" if i18n.is_en() else __release_name__)),
                 ("界面引擎", "PySide6 6.12"),
                 ("数据存储", "本机 JSON · 不上传"),
             )
@@ -314,8 +393,6 @@ class SettingsPage(QWidget):
             ab.addWidget(_form_row(k, "", _value(v)))
             if i < 2:
                 ab.addWidget(hline())
-
-        right.addWidget(self._build_feedback_card())
         right.addWidget(about)
         right.addStretch(1)
 
@@ -326,13 +403,54 @@ class SettingsPage(QWidget):
         cols.addWidget(left_box, 1)
         cols.addWidget(right_box, 1)
         root.addLayout(cols, 1)
-        self._reflow_themes(9 if self.width() >= 900 else 5)
+        return page
 
-        # 壁纸引擎页：五个子页签，改完即存并通知主窗刷新
-        self.wallpaper_page = WallpaperSettings(self)
-        self.settings_stack.addWidget(self.wallpaper_page)
-        self.wallpaper_page.changed.connect(self.wallpaper_changed.emit)
-        self.wallpaper_page.error.connect(self.wallpaper_error.emit)
+    def _set_runtime_narrow(self, narrow: bool) -> None:
+        if getattr(self, "_cols", None) is None:
+            return
+        self._narrow = narrow
+        if narrow:
+            self._cols.setDirection(QBoxLayout.TopToBottom)
+            self._cols.setStretch(0, 0)
+            self._cols.setStretch(1, 0)
+        else:
+            self._cols.setDirection(QBoxLayout.LeftToRight)
+            self._cols.setStretch(0, 1)
+            self._cols.setStretch(1, 1)
+
+    def _apply_runtime_narrow(self, narrow: bool) -> None:
+        if getattr(self, "_cols", None) is None:
+            return
+        prev = getattr(self, "_narrow", None)
+        if prev is None:
+            self._set_runtime_narrow(bool(narrow))
+            return
+        # 展开阈值比折叠阈值晚 32px，避免在临界宽度来回抖动
+        target = (self.width() <= 872 or narrow) if prev else narrow
+        if target != prev:
+            self._set_runtime_narrow(target)
+
+    def _on_settings_tab(self, idx: int) -> None:
+        if idx == 2:
+            self._ensure_wallpaper_page()
+        self.settings_stack.setCurrentIndex(idx)
+
+    def _ensure_wallpaper_page(self) -> None:
+        """懒构建壁纸引擎页（幂等）。"""
+        if self.wallpaper_page is not None:
+            return
+        page = WallpaperSettings(self)
+        page.changed.connect(self.wallpaper_changed.emit)
+        page.error.connect(self.wallpaper_error.emit)
+        holder = self._wp_placeholder
+        self.settings_stack.removeWidget(holder)
+        holder.deleteLater()
+        self.settings_stack.insertWidget(2, page)
+        self.wallpaper_page = page
+        # 壁纸页是首次点开时才构建的；主窗的整树翻译发生在此之前。
+        win = self.window()
+        if win is not None and hasattr(win, "_translate_tree") and i18n.is_en():
+            win._translate_tree(page)
 
     # ------------------------------------------------------------------
     # 统一触发
@@ -495,6 +613,46 @@ class SettingsPage(QWidget):
         self._sync_unified_note()
         self.unified_changed.emit()
 
+    # ------------------------------------------------------------------
+    # 总开关键
+    # ------------------------------------------------------------------
+    def _sync_power_note(self, message: str = "") -> None:
+        if not hasattr(self, "power_note"):
+            return
+        if message:
+            self.power_note.setText(
+                f'<span style="color:{theme.DANGER};">{message}</span>')
+            return
+        # 绑定不同键时把「已被谁占用」直接写出来，用户不用猜为什么被拒
+        bind = power.hotkey()
+        owners = [label for label, other in hotkeys.all_binds().items()
+                  if label != "总开关键" and hotkeys.token(other) == hotkeys.token(bind)]
+        if owners:
+            self.power_note.setText(i18n.t(
+                f"当前键与「{owners[0]}」相同，可以改绑；Esc 仍留给全局急停"))
+        else:
+            self.power_note.setText(i18n.t(
+                "关掉总开关后，录制 / 回放 / 连点 / 统一触发的开始键都失效；"
+                "这一把键随时能把开关打开"))
+
+    def _on_power_bind(self, bind) -> None:
+        error = hotkeys.conflicts(bind, "总开关键")
+        note = hotkeys.warning(bind, "总开关键")
+        if error:
+            self.power_bind.set_bind(power.hotkey())
+            self._sync_power_note(error)
+            return
+        power.set_hotkey(bind)
+        self._sync_power_note(note or "")
+        self.power_hotkey_changed.emit()
+        # 总开关键也是保留键，脚本热键要让位
+        self._sync_reserved_hotkeys()
+
+    def _sync_reserved_hotkeys(self) -> None:
+        win = self.window()
+        if win is not None and hasattr(win, "_sync_reserved_hotkeys"):
+            win._sync_reserved_hotkeys()
+
     def refresh_restore_label(self) -> None:
         if hasattr(self, "restore_label"):
             self.restore_label.setText(backup.latest_label())
@@ -567,6 +725,13 @@ class SettingsPage(QWidget):
         config.put("minimize_to_tray", bool(on))
         self.tray_changed.emit(bool(on))
 
+    def _on_autostart_toggled(self, on: bool) -> None:
+        """写 HKCU Run 项；失败就把开关拨回去，别留下假状态。"""
+        if not autostart.set_enabled(bool(on)):
+            self.sw_autostart.blockSignals(True)
+            self.sw_autostart.setChecked(not bool(on), animate=True)
+            self.sw_autostart.blockSignals(False)
+
     def _save(self, key: str, value) -> None:
         feedback.put(key, value)
         self.feedback_changed.emit()
@@ -588,19 +753,31 @@ class SettingsPage(QWidget):
     def _sync_accent_dots(self) -> None:
         """给每个色点画真实颜色，当前色加白圈选中标记。"""
         cur = (theme.custom_accent() or "").lower()
+        known: set[str] = set()
         for b in getattr(self, "_accent_dots", []):
             value = str(b.property("accent") or "").lower()
+            known.add(value)
             color = value if value else theme.ACCENT
             b.setStyleSheet(
-                f"QPushButton{{background:{color}; border:1px solid {theme.LINE2};"
-                "border-radius:10px; min-width:20px; min-height:20px;}"
-                f"QPushButton:hover{{border:2px solid {theme.TEXT};}}"
+                f"QPushButton{{background:{color}; border:2px solid transparent;"
+                "border-radius:13px; min-width:26px; min-height:26px;}"
+                f"QPushButton:hover{{border:2px solid {theme.TEXT3};}}"
             )
-            b.setChecked(value == cur) if b.isCheckable() else None
             if value == cur:
                 b.setStyleSheet(
                     f"QPushButton{{background:{color}; border:2px solid {theme.TEXT};"
-                    "border-radius:10px; min-width:20px; min-height:20px;}")
+                    "border-radius:13px; min-width:26px; min-height:26px;}")
+        # 用户从系统调色盘选了一个自定义色：把「自定义…」描成选中态，
+        # 否则预设圆点里没有任何一个是亮的，看不出当前主色在哪。
+        pick = getattr(self, "_btn_pick", None)
+        if pick is not None:
+            custom = bool(cur) and cur not in known
+            pick.setStyleSheet(
+                f"QPushButton{{background:{theme.INSET}; color:{theme.TEXT};"
+                f"border:1px solid {theme.TEXT if custom else 'transparent'};"
+                "border-radius:15px; font-size:12px; padding:0 12px;}"
+                f"QPushButton:hover{{background:{theme.HOVER};}}"
+            )
 
     def _on_sound_toggled(self, on: bool) -> None:
         self._save("sound", on)
@@ -611,17 +788,8 @@ class SettingsPage(QWidget):
     def resizeEvent(self, e):
         """窄窗口下改成上下单列；色卡也按宽度在 9 列 / 5 列之间重排。"""
         super().resizeEvent(e)
-        self._reflow_themes(9 if self.width() >= 900 else 5)
-        narrow = self.width() < 840
-        prev = getattr(self, "_narrow", None)
-        if prev is True and self.width() > 872:
-            narrow = False
-        elif prev is not None and prev == narrow:
-            return
-        self._narrow = narrow
-        self._cols.setDirection(
-            QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
-        )
+        self._reflow_themes(9 if self.width() >= 820 else 5)
+        self._apply_runtime_narrow(self.width() < 840)
 
     def _reflow_themes(self, cols: int) -> None:
         """按可用宽度重排色卡：宽屏一行 9 个，窄屏 5×2，避免最右侧被裁掉。"""

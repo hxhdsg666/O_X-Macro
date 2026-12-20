@@ -355,7 +355,15 @@ class WallpaperLayer(QWidget):
         self.canvas.setPixmap(self._frame_pm)
 
     def _tune(self, pm: QPixmap) -> QPixmap:
-        """静态图逐像素调色：亮度/对比度/饱和度，带缓存。视频走遮罩近似。"""
+        """静态图调色：亮度/对比度/饱和度/镜像，带缓存。
+
+        以前是逐像素 Python 循环，一张 1080p 图要 2~4 秒，拖一下滑块
+        界面就整段卡死。现在全部走 C++ 路径：
+        - 亮度/对比度：256 级查找表 + bytes.translate，一次映射整张图（~10ms）；
+        - 饱和度 <= 100%：灰度底上按比例叠回原图（QPainter 混合，精确插值）；
+        - 饱和度 > 100%：Overlay 自叠加增强（视觉近似，无逐像素开销）；
+        - 镜像：QImage.mirrored（C++）。
+        """
         c = self._cfg
         b = int(c.get("backgroundBrightness") or 100)
         ct = int(c.get("backgroundContrast") or 100)
@@ -363,29 +371,41 @@ class WallpaperLayer(QWidget):
         flip = bool(c.get("flip"))
         if b == 100 and ct == 100 and sa == 100 and not flip:
             return pm
-        img = pm.toImage().convertToFormat(QImage.Format_ARGB32)
-        bf, cf, sf = b / 100.0, ct / 100.0, sa / 100.0
-        gray_r, gray_g, gray_b = 0.299, 0.587, 0.114
-        w, h = img.width(), img.height()
-        for y in range(h):
-            for x in range(w):
-                px = img.pixel(x, y)
-                a = (px >> 24) & 0xFF
-                r = (px >> 16) & 0xFF
-                g = (px >> 8) & 0xFF
-                bl = px & 0xFF
-                if sf != 1.0:
-                    lum = gray_r * r + gray_g * g + gray_b * bl
-                    r = int(lum + (r - lum) * sf)
-                    g = int(lum + (g - lum) * sf)
-                    bl = int(lum + (bl - lum) * sf)
-                r = int(((r / 255.0 - 0.5) * cf + 0.5) * 255 * bf)
-                g = int(((g / 255.0 - 0.5) * cf + 0.5) * 255 * bf)
-                bl = int(((bl / 255.0 - 0.5) * cf + 0.5) * 255 * bf)
-                r = 0 if r < 0 else (255 if r > 255 else r)
-                g = 0 if g < 0 else (255 if g > 255 else g)
-                bl = 0 if bl < 0 else (255 if bl > 255 else bl)
-                img.setPixel(x, y, (a << 24) | (r << 16) | (g << 8) | bl)
+        img = pm.toImage().convertToFormat(QImage.Format_RGB32)
+        if img.isNull() or img.width() <= 0:
+            return pm
+        if b != 100 or ct != 100:
+            bf, cf = b / 100.0, ct / 100.0
+            tbl = bytearray(256)
+            for v in range(256):
+                x = ((v / 255.0 - 0.5) * cf + 0.5) * 255.0 * bf
+                tbl[v] = 0 if x < 0 else (255 if x > 255 else int(x))
+            tbl[255] = 255          # alpha 字节保持 255（RGB32 全不透明）
+            raw = bytes(img.constBits())
+            mapped = raw.translate(bytes(tbl))
+            img = QImage(mapped, img.width(), img.height(),
+                         QImage.Format_RGB32).copy()
+        if sa != 100:
+            sa = max(0, sa)
+            gray = img.convertToFormat(QImage.Format_Grayscale8).convertToFormat(
+                QImage.Format_RGB32)
+            if sa <= 100:
+                out = gray
+                p = QPainter(out)
+                p.setOpacity(sa / 100.0)
+                p.drawImage(0, 0, img)
+                p.end()
+                img = out
+            else:
+                boost = min(1.0, (sa - 100) / 100.0)
+                out = img.copy()
+                p = QPainter(out)
+                p.setCompositionMode(
+                    QPainter.CompositionMode.CompositionMode_Overlay)
+                p.setOpacity(boost)
+                p.drawImage(0, 0, img)
+                p.end()
+                img = out
         if flip:
             img = img.mirrored(True, False)
         return QPixmap.fromImage(img)

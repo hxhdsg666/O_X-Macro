@@ -13,8 +13,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit,
@@ -771,16 +771,20 @@ class AIPage(QWidget):
         res_lay.addWidget(self._build_result())
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(28, 2, 28, 12)
         outer.setSpacing(0)
 
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
-        split.addWidget(self._build_session_sidebar())
+        # 分隔条只留空隙不画把手：默认样式会在缝里画一列小点，像多余的滚动条
+        split.setHandleWidth(10)
+        split.setStyleSheet("QSplitter::handle{background:transparent;}")
+        self.session_pane = self._build_session_sidebar()
+        split.addWidget(self.session_pane)
         split.addWidget(self._build_chat_center())
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
-        split.setSizes([196, 820])
+        split.setSizes([216, 900])
         outer.addWidget(split, 1)
         self._split = split
 
@@ -810,6 +814,9 @@ class AIPage(QWidget):
         qtguard.after(0, self._restore_session, self)
         self._attach_active_generation()  # 换肤重建后接上仍在跑的生成
         self._sync_ui()
+        self._narrow_pane = None
+        self._compact_controls = None
+        self._apply_ai_compact()
 
     # ------------------------------------------------------------------
     # 聊天式主界面：顶栏 + 左侧会话列表 + 中间对话 / 输入框
@@ -831,46 +838,52 @@ class AIPage(QWidget):
         self.result_dlg.activateWindow()
 
     def _build_session_sidebar(self) -> QWidget:
-        """左侧「最近」会话列表：点击即载入，替代原来挤在结果卡里的下拉框。"""
+        """左侧会话列：安静的目录，选中是纸色底而不是彩色高亮。"""
         w = QWidget()
         w.setObjectName("SessionPane")
         w.setAttribute(Qt.WA_StyledBackground, True)
-        # 会话列原来完全透明，亮壁纸下文字和花纹糊在一起。给一层薄底，
-        # 只压暗这一列，不碰中间的聊天区。
-        w.setStyleSheet(
-            "QWidget#SessionPane{background:rgba(18,18,20,200);"
-            "border-radius:12px;}")
-        w.setMinimumWidth(184)
-        w.setMaximumWidth(260)
+        w.setStyleSheet("QWidget#SessionPane{background:transparent; border:none;}")
+        w.setMinimumWidth(196)
+        w.setMaximumWidth(232)
         v = QVBoxLayout(w)
-        v.setContentsMargins(6, 8, 6, 8)
-        v.setSpacing(8)
+        v.setContentsMargins(0, 8, 6, 4)
+        v.setSpacing(10)
 
-        # ---- 顶部：品牌 + 新建任务 ----
-        brand = QLabel("O_X 宏 · AI")
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(8)
+        brand = QLabel(i18n.t("会话"))
         brand.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:13px; font-weight:600;"
+            "font-size:22px; font-weight:600; background:transparent;"
         )
-        v.addWidget(brand)
+        self.lb_session_count = QLabel("")
+        self.lb_session_count.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+        head.addWidget(brand)
+        head.addStretch(1)
+        head.addWidget(self.lb_session_count)
+        v.addLayout(head)
 
-        self.btn_new_session = QPushButton("＋  新建会话")
+        # 这一页的主操作：新建会话。墨色实底，不看颜色也知道点哪里。
+        self.btn_new_session = QPushButton("＋  " + i18n.t("新建会话"))
         self.btn_new_session.setCursor(Qt.PointingHandCursor)
-        self.btn_new_session.setFixedHeight(32)
+        self.btn_new_session.setFixedHeight(40)
         self.btn_new_session.setToolTip(i18n.t("新建独立会话（不删旧会话与脚本）"))
         self.btn_new_session.setStyleSheet(
-            f"QPushButton{{background:{theme.CARD}; color:{theme.TEXT};"
-            f"border:1px solid {theme.LINE}; border-radius:10px;"
-            "font-size:12px; text-align:left; padding-left:12px;}"
-            f"QPushButton:hover{{background:{theme.HOVER}; border-color:{theme.LINE2};}}"
+            f"QPushButton{{background:{theme.TEXT}; color:{theme.BG};"
+            "border:none; border-radius:12px;"
+            "font-size:13px; font-weight:600; text-align:left; padding-left:14px;}"
+            f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
         )
         self.btn_new_session.clicked.connect(self._new_session)
         v.addWidget(self.btn_new_session)
 
-        # ---- 最近 ----
-        cap = QLabel("最近")
+        cap = QLabel(i18n.t("最近记录"))
+        cap.setObjectName("Caption")
         cap.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; font-weight:600;")
+            f"color:{theme.TEXT3}; font-size:11px; padding-left:4px;"
+            "background:transparent;")
         v.addWidget(cap)
 
         # 既有逻辑仍从 cb_source 取当前选中项；列表只是它的一层可视化
@@ -882,24 +895,23 @@ class AIPage(QWidget):
         self.lst_sessions.setStyleSheet(
             f"QListWidget{{background:transparent; color:{theme.TEXT2};"
             "border:none; font-size:12px; outline:none;}"
-            f"QListWidget::item{{height:30px; border-radius:8px; padding-left:8px;}}"
-            f"QListWidget::item:hover{{background:{theme.HOVER};}}"
-            f"QListWidget::item:selected{{background:{theme.ACCENT_SOFT};"
-            f"color:{theme.TEXT};}}"
+            f"QListWidget::item{{height:36px; border-radius:10px; padding-left:10px;"
+            "margin:1px 0;}"
+            f"QListWidget::item:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
+            f"QListWidget::item:selected{{background:{theme.INSET}; color:{theme.TEXT};"
+            "font-weight:600;}"
         )
+        self.lst_sessions.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.lst_sessions.setTextElideMode(Qt.ElideRight)
         self._session_loading = False
         self.lst_sessions.currentItemChanged.connect(self._on_session_item)
         v.addWidget(self.lst_sessions, 1)
 
-        # ---- 底部：载入 / 删除 ----
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
-        self.btn_load_source = _mkbtn("载入", height=28)
-        self.btn_load_source.setToolTip(i18n.t("载入选中的会话或脚本"))
-        self.btn_load_source.clicked.connect(self._load_source)
-        row.addWidget(self.btn_load_source)
-        self.btn_del_session = _mkbtn("删除", "danger", 28)
+        row.addStretch(1)
+        self.btn_del_session = _mkbtn("删除", "ghost", 30)
         self.btn_del_session.setToolTip(i18n.t("只删除 AI 会话，不动脚本库"))
         self.btn_del_session.clicked.connect(self._delete_source)
         row.addWidget(self.btn_del_session)
@@ -918,8 +930,9 @@ class AIPage(QWidget):
         from PySide6.QtGui import QFontMetrics
 
         text = str(title or "").strip() or i18n.t("新会话")
+        self.lb_chat_title.ensurePolished()
         fm = QFontMetrics(self.lb_chat_title.font())
-        self.lb_chat_title.setText(fm.elidedText(text, Qt.ElideRight, 340))
+        self.lb_chat_title.setText(fm.elidedText(text, Qt.ElideRight, 420))
         self.lb_chat_title.setToolTip(text)
 
     def _build_chat_center(self) -> QWidget:
@@ -929,74 +942,86 @@ class AIPage(QWidget):
         w = QWidget()
         w.setObjectName("ChatCenter")
         w.setAttribute(Qt.WA_StyledBackground, True)
+        # 对话是一张独立的纸面：会话说清楚，和左侧目录分开
+        w.setStyleSheet(
+            f"QWidget#ChatCenter{{background:{theme.CARD};"
+            f"border:1px solid {theme.LINE}; border-radius:{theme.R_CARD}px;}}"
+        )
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
 
         # ---- 顶部标题栏：会话名在左，右侧放视图类操作 ----
         head = QWidget()
-        head.setFixedHeight(52)
+        head.setFixedHeight(56)
         hh = QHBoxLayout(head)
-        hh.setContentsMargins(16, 8, 12, 8)
-        hh.setSpacing(8)
+        hh.setContentsMargins(22, 10, 12, 8)
+        hh.setSpacing(6)
+        self.btn_sessions_menu = _mkbtn("会话 ▾", "ghost", 30)
+        self.btn_sessions_menu.setToolTip(i18n.t("切换历史会话或脚本"))
+        self.btn_sessions_menu.clicked.connect(self._show_sessions_menu)
+        self.btn_sessions_menu.hide()
+        hh.addWidget(self.btn_sessions_menu)
         self.lb_chat_title = QLabel("新会话")
         self.lb_chat_title.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:15px; font-weight:600;"
+            "font-size:17px; font-weight:600; background:transparent;"
         )
-        # 标题至少留出 180px：Ignored 会被右侧按钮挤到只剩两个字，
-        # 会话名看起来像被裁掉。
-        self.lb_chat_title.setMinimumWidth(180)
-        self.lb_chat_title.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        hh.addWidget(self.lb_chat_title)
-        hh.addStretch(1)
-        # 图标型入口：搜索 / 结果 / 配置
-        for text, tip, slot in (
-            ("⌕", "搜索会话与脚本", self._focus_search),
-            ("⧉", "打开生成结果", self._open_result),
-            ("⚙", "接口配置", self._open_config),
+        self.lb_chat_title.setMinimumWidth(120)
+        self.lb_chat_title.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        hh.addWidget(self.lb_chat_title, 1)
+        from .. import icons
+        self._head_icon_buttons: list[QPushButton] = []
+        for icon_name, tip, slot in (
+            ("search", "搜索会话与脚本", self._focus_search),
+            ("clipboard", "打开生成结果", self._open_result),
+            ("gear", "接口配置", self._open_config),
         ):
-            b = QPushButton(text)
-            b.setProperty("variant", "ghost")
+            b = QPushButton()
+            b.setIcon(icons.make_icon(icon_name, theme.TEXT2, 16))
+            b.setIconSize(QSize(16, 16))
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedSize(30, 30)
-            b.setToolTip(tip)
+            b.setFixedSize(32, 32)
+            b.setToolTip(i18n.t(tip))
             b.setStyleSheet(
-                f"QPushButton{{background:transparent; color:{theme.TEXT2};"
-                f"border:none; border-radius:8px; font-size:14px;}}"
-                f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
+                f"QPushButton{{background:transparent; border:none; border-radius:10px;"
+                "padding:0;}"
+                f"QPushButton:hover{{background:{theme.HOVER};}}"
             )
             b.clicked.connect(slot)
             hh.addWidget(b)
-        # 带文字的入口：环境 / 记忆 / 新建
+            self._head_icon_buttons.append(b)
+        # 带文字的入口：环境 / 记忆；新建会话只在窄屏（左侧目录收起）时出现
         for text, tip, slot in (
             ("环境检测", "查看并修正本机环境信息", self._open_env),
             ("记忆", "查看与编辑记忆中的偏好", self._open_memory),
-            ("＋ 新建", "新建独立会话（不删旧会话与脚本）", self._new_session),
         ):
-            b = _mkbtn(text, height=28)
-            b.setToolTip(tip)
+            b = _mkbtn(text, height=30)
+            b.setToolTip(i18n.t(tip))
             b.clicked.connect(slot)
             hh.addWidget(b)
+        self.btn_new_header = _mkbtn("＋ 新建", "primary", 30)
+        self.btn_new_header.setToolTip(i18n.t("新建独立会话（不删旧会话与脚本）"))
+        self.btn_new_header.clicked.connect(self._new_session)
+        self.btn_new_header.hide()
+        hh.addWidget(self.btn_new_header)
         v.addWidget(head)
 
         # ---- 对话流 ----
         self.chat_stream = ChatStream()
-        # 操作栏统一在 ChatStream 转发：新消息和历史回放走同一套入口。
-        # 之前气泡里的按钮没人接，点「存为脚本」等于没点。
         self.chat_stream.copy_clicked.connect(self._on_copy_bubble)
         self.chat_stream.retry_clicked.connect(self._on_retry_bubble)
         self.chat_stream.save_clicked.connect(self._save_bubble_as_script)
         self.chat_stream.edit_clicked.connect(self._load_bubble_for_edit)
+        self.chat_stream.prompt_clicked.connect(self._use_prompt)
         v.addWidget(self.chat_stream, 1)
 
         # ---- 状态行：出错、就绪等信息都落在这里 ----
-        # 紧贴输入框上方，不占独立大行；空文本时高度收成 0
         self.lb_status = QLabel("")
         self.lb_status.setWordWrap(True)
         self.lb_status.setFixedHeight(0)
         self.lb_status.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; padding:0 16px;")
+            f"color:{theme.TEXT3}; font-size:11px; padding:0 22px;")
         self.lb_status.hide()
         v.addWidget(self.lb_status)
 
@@ -1004,7 +1029,7 @@ class AIPage(QWidget):
         self.composer = ChatComposer()
         self._build_chat_input(self.composer)
         outer = QVBoxLayout()
-        outer.setContentsMargins(14, 4, 14, 12)
+        outer.setContentsMargins(18, 4, 18, 16)
         outer.addWidget(self.composer)
         v.addLayout(outer)
 
@@ -1028,14 +1053,71 @@ class AIPage(QWidget):
         self.composer.btn_screen.setChecked(bool(self._with_screen))
         return w
 
+    def _use_prompt(self, text: str) -> None:
+        """空态示例：点一下填进输入框，用户改改就能发。"""
+        self.editor.setPlainText(i18n.t(text) if i18n.is_en() else text)
+        self.editor.setFocus()
+
     def _focus_search(self) -> None:
         """把焦点交给左侧会话列表，方便直接用键盘找历史会话。"""
+        if not self.session_pane.isVisible():
+            self._show_sessions_menu()
+            return
         lst = getattr(self, "lst_sessions", None)
         if lst is not None:
             lst.setFocus()
             self.lb_status.setText(i18n.t(
                 "在左侧列表选择历史会话；点「＋」新建会话"))
             self.lb_status.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+
+    def _show_sessions_menu(self) -> None:
+        """窄屏收起目录时，用同一份数据弹一个会话菜单。"""
+        menu = QMenu(self.btn_sessions_menu)
+        menu.setStyleSheet(
+            f"QMenu{{background:{theme.CARD}; color:{theme.TEXT};"
+            f"border:1px solid {theme.LINE2}; border-radius:10px; padding:6px;}}"
+            f"QMenu::item{{padding:7px 20px; border-radius:7px;}}"
+            f"QMenu::item:selected{{background:{theme.INSET}; color:{theme.TEXT};}}"
+        )
+        cur = str(self.cb_source.currentData() or "")
+        for i in range(self.cb_source.count()):
+            data = str(self.cb_source.itemData(i) or "")
+            if data == "new":
+                continue
+            act = menu.addAction(str(self.cb_source.itemText(i)))
+            act.setCheckable(True)
+            act.setChecked(data == cur)
+            act.triggered.connect(
+                lambda _c=False, d=data: self._load_source_by_data(d))
+        if menu.actions():
+            menu.exec(self.btn_sessions_menu.mapToGlobal(
+                QPoint(0, self.btn_sessions_menu.height() + 4)))
+        else:
+            self._set_status("还没有历史会话", "hint")
+
+    def _apply_ai_compact(self) -> None:
+        """会话目录和输入工具行随宽度收放：窄屏先保住对话和主操作。"""
+        width = self.width()
+        narrow_pane = width < 900
+        compact_controls = width < 1120
+        if (narrow_pane, compact_controls) == (getattr(self, "_narrow_pane", None),
+                                              getattr(self, "_compact_controls", None)):
+            return
+        self._narrow_pane = narrow_pane
+        self._compact_controls = compact_controls
+        pane = getattr(self, "session_pane", None)
+        if pane is not None:
+            pane.setVisible(not narrow_pane)
+        menu_btn = getattr(self, "btn_sessions_menu", None)
+        if menu_btn is not None:
+            menu_btn.setVisible(narrow_pane)
+        new_btn = getattr(self, "btn_new_header", None)
+        if new_btn is not None:
+            new_btn.setVisible(narrow_pane)
+        for name in ("btn_skill", "cb_tpl", "btn_output"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setVisible(not compact_controls)
 
     def _build_chat_input(self, composer) -> QWidget:
         """把 skill 选择、模型选择、预设模板塞进输入框下方的工具行。
@@ -1045,7 +1127,7 @@ class AIPage(QWidget):
         """
         self.cb_skill = QComboBox()
         self.cb_skill.setStyleSheet(_combo_style())
-        self.cb_skill.setFixedHeight(28)
+        self.cb_skill.setFixedSize(168, 30)
         self.cb_skill.setToolTip(
             "当前使用的 Skill：宏生成会输出可回放的事件数组；自由模式按普通对话回答")
         self._reload_skills()
@@ -1055,7 +1137,7 @@ class AIPage(QWidget):
         # 左右各 10px 内边距，26px 里只剩 6px 放字形，三点被裁成一个点，
         # 用户根本看不出这里能点（还会以为界面渲染坏了）。
         # 改成有明确语义的「管理」两字，宽度按文字 + 内边距给足。
-        self.btn_skill = _mkbtn("管理", width=48, height=28)
+        self.btn_skill = _mkbtn("管理", width=64, height=30)
         self.btn_skill.setToolTip(i18n.t("Skill 管理：查看提示词 / 编辑 / 另存为副本"))
         # ghost 变体在深色底上只有 TEXT2 一档灰，和旁边的下拉框对比太弱，
         # 加一层内嵌底色 + 细边框，明确"这里是个能点的按钮"。
@@ -1071,11 +1153,10 @@ class AIPage(QWidget):
 
         self.cb_quick_model = QComboBox()
         self.cb_quick_model.setStyleSheet(_combo_style())
-        self.cb_quick_model.setFixedHeight(28)
+        self.cb_quick_model.setFixedSize(174, 30)
         # 固定宽度：之前用 Expanding 会把整个工具行拉满，
         # 模型名后面拖出一大段空白，看起来像没排好版。
         # 168 是"够看出是哪个模型"和"别挤掉右边控件"的折中。
-        self.cb_quick_model.setFixedWidth(168)
         self.cb_quick_model.setToolTip(
             "快捷模型；选「⚙ 配置自定义模型」打开独立配置窗口")
         self.cb_quick_model.currentTextChanged.connect(self._on_quick_model)
@@ -1083,8 +1164,8 @@ class AIPage(QWidget):
 
         self.cb_tpl = QComboBox()
         self.cb_tpl.setStyleSheet(_combo_style())
-        self.cb_tpl.setFixedHeight(28)
-        self.cb_tpl.setMinimumWidth(74)
+        self.cb_tpl.setFixedHeight(30)
+        self.cb_tpl.setFixedWidth(92)
         self.cb_tpl.addItem(i18n.t("预设"), "")
         for name, text in IDEA_TEMPLATES:
             # 下拉项也是界面文案：英文模式下全中文会显得没做完
@@ -1096,7 +1177,7 @@ class AIPage(QWidget):
         # 用户一旦取消某一类，提示词和事件校验两处同时收紧。
         # 宽度不写死：带菜单的 QPushButton 还要给下拉箭头留位置，
         # 写死 92px 时「输出：全部」的最后一个字会被裁掉。
-        self.btn_output = _mkbtn("输出：全部", height=28)
+        self.btn_output = _mkbtn("输出：全部", height=30)
         self.btn_output.setToolTip(
             "本次生成允许哪些输出类型，可多选。没勾的类型即使 AI 写了也不会执行")
         out_menu = QMenu(self.btn_output)
@@ -1134,7 +1215,7 @@ class AIPage(QWidget):
         btn = getattr(self, "btn_output", None)
         if btn is None:
             return
-        btn.setFixedWidth(max(84, btn.sizeHint().width() + 4))
+        btn.setFixedWidth(max(110, btn.sizeHint().width() + 4))
 
     # -- 本次输出类型 ----------------------------------------------------
     def allowed_output_kinds(self) -> list[str] | None:
@@ -1774,12 +1855,12 @@ class AIPage(QWidget):
             self.cb_model.lineEdit().setPlaceholderText(
                 "点「获取模型」或直接输入模型名"
             )
-            self.cb_model.setToolTip(
+            self.cb_model.setToolTip(i18n.t(
                 f"已缓存 {len(models)} 个模型，点右侧箭头选择" if models
                 else "可以直接输入模型名，不必先保存配置"
-            )
+            ))
             self.sw_screen.setChecked(bool(p.get("with_screen", True)))
-            self.cb_provider.setToolTip(providers.get_provider(pid)["note"])
+            self.cb_provider.setToolTip(i18n.t(providers.get_provider(pid)["note"]))
 
         _block_signals(widgets, fill)
         self._profile_id = str(p.get("id") or self._profile_id)
@@ -2489,10 +2570,17 @@ class AIPage(QWidget):
         scripts = macros.list_macros()
         # 这几个标签是运行时拼的（会话名/脚本名是用户数据，前缀是界面文案），
         # 控件树遍历发生在异步填充之前，翻不到 —— 这里直接取译文。
+        def short(name: str) -> str:
+            n = str(name or "").strip()
+            for pre in ("AI · ", "AI·", "AI - "):
+                if n.startswith(pre):
+                    n = n[len(pre):].strip()
+            return n or i18n.t("未命名")
+
         items = [(i18n.t("新建独立会话"), "new")]
-        items += [(i18n.t("会话") + " · " + str(s.get("name") or "未命名"),
+        items += [(i18n.t("对话") + " · " + short(str(s.get("name") or "")),
                    "s:" + str(s["id"])) for s in sessions]
-        items += [(i18n.t("脚本") + " · " + m.name, "m:" + m.mid) for m in scripts]
+        items += [(i18n.t("脚本") + " · " + short(m.name), "m:" + m.mid) for m in scripts]
 
         _block_signals([self.cb_source], lambda: (
             self.cb_source.clear(),
@@ -2511,18 +2599,22 @@ class AIPage(QWidget):
             def fill_list():
                 lst.clear()
                 current_row = -1
-                for i, (label, data) in enumerate(items):
+                for label, data in items:
+                    if data == "new":
+                        continue           # 新建按钮已经在列表上方，不再重复一项
                     it = QListWidgetItem(label)
                     it.setData(Qt.UserRole, data)
                     it.setToolTip(label)
                     lst.addItem(it)
                     if data == wanted:
-                        current_row = i
+                        current_row = lst.count() - 1
                 if current_row >= 0:
                     lst.setCurrentRow(current_row)
             fill_list()
         finally:
             self._session_loading = False
+        if hasattr(self, "lb_session_count"):
+            self.lb_session_count.setText(f"{len(sessions) + len(scripts)} {i18n.t('条')}")
 
     def _restore_session(self) -> None:
         """重建页面/切回来时载入最近会话的对话与产物。"""
@@ -2939,6 +3031,9 @@ class AIPage(QWidget):
         super().resizeEvent(event)
         if hasattr(self, "_preview_src"):
             self._fit_preview()
+        if hasattr(self, "_split"):
+            self._fit_output_button()
+            self._apply_ai_compact()
 
     def _render_preview(self, events: list[dict]) -> None:
         self._preview_src = None
@@ -3672,14 +3767,16 @@ class AIPage(QWidget):
             t.resumed.connect(self._on_generation_resumed, Qt.UniqueConnection)
             t.cancelled.connect(self._on_generation_cancelled, Qt.UniqueConnection)
             t.finished.connect(self._on_generation_finished, Qt.UniqueConnection)
+            t.usage.connect(self._on_usage, Qt.UniqueConnection)
+            t.reasoning.connect(self._on_reasoning, Qt.UniqueConnection)
         except (RuntimeError, TypeError):
             pass
         self._thread = t
         # 换肤/切页重建后，把已经发生的步骤和流式正文重放进过程卡，
         # 让「AI 正在干什么」继续可见，而不是只留一句静态提示。
         stream = getattr(self, "chat_stream", None)
+        started = float(_ACTIVE_GENERATION.get("started") or time.time())
         if stream is not None:
-            started = float(_ACTIVE_GENERATION.get("started") or time.time())
             stream.add_thinking(started=started)
             for step in list(_ACTIVE_GENERATION.get("steps") or []):
                 stream.add_step(step)

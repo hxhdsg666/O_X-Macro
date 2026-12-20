@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Iterable
 
 from .. import config
-from . import macros, unified
+from . import macros, power, unified
 from .keys import KeyBind
 
 # 这些键在游戏里几乎一定有自己的用途，绑成全局热键会疯狂误触；
@@ -90,6 +90,9 @@ def all_binds() -> dict[str, KeyBind]:
     clicker = _from("clicker", "trigger")
     if clicker is not None:
         out["连点器触发键"] = clicker
+    # 总开关热键也要参与冲突检测：绑到别的键位上时，录制/回放/脚本热键
+    # 都要提示「已被总开关占用」。它是常驻监听，关掉总开关也能用。
+    out["总开关键"] = power.hotkey()
     # 统一触发默认 F7 且默认关闭，但用户随时会打开；现在就让其它键让开，
     # 免得开了之后和录制键一起触发。
     out["统一触发开始键"] = unified.start()
@@ -134,7 +137,7 @@ def warning(bind: KeyBind | None, owner: str = "") -> str | None:
     # 全局功能槽位，或者脚本库里的单条脚本热键
     is_script_owner = owner.startswith("脚本") or owner == ""
     if not (owner in ("录制键", "回放键", "停止键",
-                      "连点器触发键", "统一触发开始键")
+                      "连点器触发键", "统一触发开始键", "总开关键")
             or is_script_owner):
         return None
     if bind.kind != "mouse":
@@ -184,6 +187,7 @@ _SLOT_KEYS = {
     "回放键": ("macro", "play"),
     "停止键": ("macro", "stop"),
     "连点器触发键": ("clicker", "trigger"),
+    "总开关键": ("power", "hotkey"),
 }
 PREVIOUS_KEY = "hotkey_previous"
 # 这些键在游戏里几乎都有系统级功能（Alt 在 CS2 里就是 noclip），

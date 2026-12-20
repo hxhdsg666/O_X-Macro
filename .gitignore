@@ -1,9 +1,11 @@
 # ---- 工作记忆与开发过程（含本机路径、历史备份，绝不入库）----
 .workbuddy/
 design/
+.taste-skill/
 
 # ---- 旧打包产物（安装包走 GitHub Releases，不进源码仓）----
 release/
+releases/
 build/
 build_v*/
 dist/
@@ -29,12 +31,13 @@ id_rsa*
 
 # ---- 打包中间产物 ----
 packaging/output/
-packaging/output_old_*/
+packaging/output_*/
 packaging/_build/
 # 安装向导图/图标由 build.py 从 logo.jpg 现场生成，不入库
 app/assets/brand/app.ico
 app/assets/brand/wizard.bmp
 app/assets/brand/wizard_small.bmp
+app/assets/brand/wizard_back.png
 *.spec.bak
 *.log
 .DS_Store

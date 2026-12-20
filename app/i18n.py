@@ -45,6 +45,11 @@ TEXT = {
     # 导航 / 页标题
     "连点器": "Clicker", "宏录制": "Macro Recorder", "脚本库": "Script Library",
     "设置": "Settings", "AI 宏": "AI Macro", "AI 冠": "AI",
+    "本地宏工作室": "Local macro studio", "工作台": "Workspace",
+    "偏好": "Preferences", "本地工作台": "Local workspace",
+    "节奏参数": "Pacing", "录制选项": "Recording options",
+    "全选": "Select all", "全选 / 取消全选（只对当前筛选结果生效）": "Select / clear all in the current filter",
+    "钴蓝": "Cobalt", "松绿": "Pine", "玫粉": "Rose", "暖橙": "Apricot", "朱红": "Vermilion",
     # 侧栏这一行只有 176px 可用（标题 + 状态 + 拨动开关并排），
     # "Master Switch" 在 12px semibold 下约 82px，实测被压成
     # "Master Switc" 少了最后一个字母。这里用短词 Power，
@@ -64,6 +69,17 @@ TEXT = {
     "最小化": "Minimize", "最大化": "Maximize", "恢复窗口": "Restore",
     "退出": "Quit", "关闭": "Close", "取消": "Cancel", "确定": "OK",
     "保存": "Save", "删除": "Delete", "添加": "Add", "开始": "Start",
+    "今天": "Today", "昨天": "Yesterday", "空闲": "Idle",
+    "停止生成": "Stop generating", "继续生成": "Resume generating",
+    "暂停生成": "Pause generating", "正在加载…": "Loading…",
+    "快捷键": "Hotkeys", "回放与停止": "Play / Stop",
+    "今天帮你做些什么？": "What can I do for you today?",
+    "写一句想法，AI 会把它变成能直接回放的宏。":
+        "Describe it in a sentence; AI turns it into a replayable macro.",
+    "官方 OpenAI 接口": "Official OpenAI API",
+    "可以直接输入模型名，不必先保存配置":
+        "Type a model name directly; no need to save first",
+    "点「获取模型」或直接输入模型名": "Fetch models or type a model name",
     "停止": "Stop", "暂停": "Pause", "继续": "Resume", "重置": "Reset",
     "复制": "Copy", "重试": "Retry", "恢复": "Restore", "刷新": "Refresh",
     "选择主色": "Choose Accent Color", "自定义…": "Custom…",
@@ -78,6 +94,9 @@ TEXT = {
     "最小化到托盘": "Minimize to Tray",
     "点最小化收回托盘，双击图标恢复窗口":
         "Minimize into system tray; double-click the icon to restore",
+    "开机自启动": "Start with Windows",
+    "登录 Windows 后自动启动 O_X 宏":
+        "Launch O_X Macro automatically after you sign in to Windows",
     "回放后回到窗口": "Restore After Playback",
     "全局回放结束后把面板叫回来": "Bring the panel back after global playback",
     "应急恢复": "Emergency Restore", "Alt + 回车 也能随时恢复":
@@ -471,6 +490,7 @@ TITLE = {
 PHRASES = {
     # ---- 通用 / 主窗 ----
     "已完成 · 用时 {*}": "Done · {0}",
+    "已缓存 {*} 个模型，点右侧箭头选择": "{0} models cached; pick one from the list",
     "已恢复到 {*} 的配置": "Restored config from {0}",
     "{*} · 双击恢复": "{0} · double-click to restore",
     "已保存：{*} · 正在跳到脚本库": "Saved: {0} · opening Script Library",
@@ -850,6 +870,19 @@ PHRASES = {
     "总开关已关闭 · 所有开始键暂停，停止键仍可用":
         "Master switch off · all start keys paused, stop keys still work",
     "总开关已开启 · 开始键恢复": "Master switch on · start keys restored",
+    "总开关键": "Power Hotkey",
+    "绑定总开关键": "Bind the power hotkey",
+    "按一下切换总开关；关掉时也能用它打开":
+        "Press to toggle the master switch; works even while switched off",
+    "一键切换总开关，关着也能按开":
+        "Toggle the master switch in one key; turns it back on while off",
+    "关掉总开关后，录制 / 回放 / 连点 / 统一触发的开始键都失效；"
+    "这一把键随时能把开关打开":
+        "When the master switch is off, record / playback / clicker / unified "
+        "start keys stop working; this key always turns it back on",
+    "当前键与「{*}」相同，可以改绑；Esc 仍留给全局急停":
+        "This key is also used by {0}; you may still rebind it, "
+        "while Esc stays reserved for emergency stop",
     "Alt+Enter 已收到，但当前没有运行中的任务":
         "Alt+Enter received, but nothing is running",
     "Alt+Enter 应急恢复：正在停止任务并还原备份":
@@ -1006,6 +1039,27 @@ PHRASES = {
     "尚未填写 API Key（本地服务可留空）":
         "No API key yet (optional for local services)",
     "请先填写接口地址": "Set the API endpoint first",
+    # ---- v2 新外壳 / 壁纸引擎 / AI 空态 ----
+    "急停": "Stop", "最近记录": "Recent", "条": "items",
+    "未绑定": "Unbound", "总开关快捷键": "Power hotkey",
+    "本机运行 · 数据不上传": "Local only · nothing leaves this machine",
+    "正在整理你的工作台": "Setting up your workspace",
+    "全部脚本": "All scripts",
+    "只用于状态、数据与焦点，其余保持墨色":
+        "Only for state, data and focus; everything else stays ink",
+    "对话": "Chat", "游戏压枪": "Recoil control", "回车确认": "Press Enter",
+    "在屏幕中央的按钮上每 100 毫秒点击一次，共 20 次":
+        "Click the button in the middle of the screen every 100 ms, 20 times",
+    "按住鼠标左键，同时向下小幅移动鼠标做压枪宏":
+        "Hold left click while nudging the mouse down to control recoil",
+    "等待 1 秒后按回车键": "Wait 1 second, then press Enter",
+    "切换历史会话或脚本": "Switch between sessions and scripts",
+    "扫描本机": "Scan local", "指定目录": "Choose folder",
+    "加入壁纸库": "Add to library", "添加文件": "Add files",
+    "添加文件夹": "Add folder", "设为当前": "Set current",
+    "隐藏": "Hide", "恢复隐藏": "Restore hidden", "清除当前": "Clear current",
+    "导出预设": "Export preset", "导入预设": "Import preset", "效果": "Effects",
+    "功能与设置结构移植自": "Settings layout adapted from",
 }
 
 

@@ -28,24 +28,39 @@ APP_NAME = "O_X Macro"
 MAIN = ROOT / "main.py"
 LOGO = ROOT / "app/assets/brand/logo.jpg"
 ICON = ROOT / "app/assets/brand/app.ico"
-# Inno Setup 向导图片：大图 164x314、小图 55x55（BMP）
+# Inno Setup 向导图：左侧品牌卡 164x314、右上小图 55x55、纸面背景 596x432。
+# 实际按 2 倍画（328x628 / 110x110 / 1192x864），高分屏下文字不发虚。
 WIZARD = ROOT / "app/assets/brand/wizard.bmp"
 WIZARD_SMALL = ROOT / "app/assets/brand/wizard_small.bmp"
+WIZARD_BACK = ROOT / "app/assets/brand/wizard_back.png"
+FONT_SANS = ROOT / "app/assets/fonts/NotoSansSC-VF.ttf"
+FONT_SERIF = ROOT / "app/assets/fonts/NotoSerifSC-VF.ttf"
+
+# 与 app/theme.py「晨白」主题同色系：暖纸 + 墨 + 钴蓝
+PAPER = "#F5F4EF"
+INK = "#161616"
+COBALT = "#2451D8"
+CREAM = "#F5F4EF"
 
 
 def _make_image_assets() -> Path | None:
     """用本机品牌头像生成 exe 图标 + 安装向导图片。
 
-    用户抱怨「exe 图标是 Python 的、界面太素」——这里一次性生成：
-      - app.ico：圆角头像，做 exe / 快捷方式 / 卸载图标
-      - wizard.bmp / wizard_small.bmp：安装向导左右两侧的品牌图
-    生成失败不阻断打包（退回默认图标）。
+    设计语言跟主程序 2026 v2 一致（暖纸、墨色、衬线标题、钴蓝点缀）：
+      - app.ico：圆角孩子头像，做 exe / 快捷方式 / 卸载图标
+      - wizard.bmp：左侧深墨品牌卡（头像 + 衬线标题 + 功能清单）
+      - wizard_small.bmp：右上角小头像
+      - wizard_back.png：向导正文的暖纸背景（渐变 + 极淡细环 + 纸纹）
+    生成失败不阻断打包（退回默认图标/素色向导）。
     """
     try:
         import os as _os
+        import random
         _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtGui import QImage, QPainter, QPainterPath, QPixmap, QColor
-        from PySide6.QtCore import Qt
+        from PySide6.QtCore import QPointF, QRectF, Qt
+        from PySide6.QtGui import (QColor, QFont, QFontDatabase, QImage,
+                                   QLinearGradient, QPainter, QPainterPath,
+                                   QPen, QPixmap)
         from PySide6.QtWidgets import QApplication
         # QPainter 要有一个 QGuiApplication 才能正常绘制；CI 无显示环境时临时建
         if QApplication.instance() is None:
@@ -56,14 +71,32 @@ def _make_image_assets() -> Path | None:
         if src.isNull():
             return None
 
-        def square_img(size: int, radius: int, bg: QColor | None = None) -> QImage:
+        # 注册仓库自带字体，保证任何机器上向导图里的字都长得一样
+        for fp in (FONT_SERIF, FONT_SANS):
+            if fp.exists():
+                QFontDatabase.addApplicationFont(str(fp))
+        fams = set(QFontDatabase.families())
+        serif = "Noto Serif SC" if "Noto Serif SC" in fams else "Georgia"
+        sans = "Noto Sans SC" if "Noto Sans SC" in fams else "Segoe UI"
+
+        def font(family: str, px: int, weight=QFont.Weight.Normal,
+                 spacing: float = 0.0) -> QFont:
+            f = QFont(family)
+            f.setPixelSize(px)
+            f.setWeight(weight)
+            if spacing:
+                f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+            return f
+
+        def avatar(size: int, radius: int) -> QImage:
+            """居中裁成正方形 + 圆角遮罩。"""
             side = min(src.width(), src.height())
             x = (src.width() - side) // 2
             y = (src.height() - side) // 2
             sq = src.copy(x, y, side, side).scaled(
                 size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             canvas = QImage(size, size, QImage.Format_ARGB32)
-            canvas.fill(bg or Qt.transparent)
+            canvas.fill(Qt.transparent)
             p = QPainter(canvas)
             p.setRenderHint(QPainter.Antialiasing)
             path = QPainterPath()
@@ -73,27 +106,92 @@ def _make_image_assets() -> Path | None:
             p.end()
             return canvas
 
-        # exe 图标
-        QPixmap.fromImage(square_img(256, 48)).save(str(ICON), "ICO")
-        # 向导小图（左上 55x55）
-        small = square_img(55, 12, QColor("#1B1B20"))
-        small.save(str(WIZARD_SMALL), "BMP")
-        # 向导大图（左侧 164x314）：深色底 + 头像居中偏上
-        big = QImage(164, 314, QImage.Format_ARGB32)
-        big.fill(QColor("#141418"))
-        avatar = square_img(140, 30).scaled(140, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        p = QPainter(big)
+        # ---- exe 图标 ----
+        QPixmap.fromImage(avatar(256, 52)).save(str(ICON), "ICO")
+
+        # ---- 左侧品牌卡 328x628（2x of 164x314）----
+        W, H = 328, 628
+        card = QImage(W, H, QImage.Format_ARGB32)
+        card.fill(QColor(INK))
+        p = QPainter(card)
         p.setRenderHint(QPainter.Antialiasing)
-        p.drawImage(12, 60, avatar)
-        p.setPen(QColor("#C9B8FF"))
-        from PySide6.QtGui import QFont
-        p.setFont(QFont("Segoe UI", 12))
-        p.drawText(0, 230, 164, 40, Qt.AlignHCenter, "O_X Macro")
-        p.setPen(QColor("#8B8B95"))
-        p.setFont(QFont("Segoe UI", 8))
-        p.drawText(0, 268, 164, 30, Qt.AlignHCenter, "Local Macro Studio")
+        grad = QLinearGradient(0, 0, 0, H)
+        grad.setColorAt(0.0, QColor("#23211E"))
+        grad.setColorAt(0.55, QColor("#181715"))
+        grad.setColorAt(1.0, QColor("#0F0F0E"))
+        p.fillRect(0, 0, W, H, grad)
+        # 极淡的细环，给深色面板一点层次
+        p.setPen(QPen(QColor(245, 244, 239, 13), 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(W * 0.88, H * 0.18), 148, 148)
+        p.drawEllipse(QPointF(W * 0.88, H * 0.18), 214, 214)
+        # 头像
+        p.drawImage((W - 168) // 2, 64, avatar(168, 38))
+        # 品牌名（衬线）
+        p.setPen(QColor(CREAM))
+        p.setFont(font(serif, 46, QFont.Weight.DemiBold))
+        p.drawText(QRectF(0, 262, W, 64), Qt.AlignHCenter | Qt.AlignVCenter,
+                   "O_X Macro")
+        # 副标（拉开字距）
+        p.setPen(QColor("#A8A296"))
+        p.setFont(font(sans, 17, QFont.Weight.Medium, 4.0))
+        p.drawText(QRectF(0, 330, W, 30), Qt.AlignHCenter | Qt.AlignVCenter,
+                   "LOCAL MACRO STUDIO")
+        p.setPen(QPen(QColor(245, 244, 239, 36), 2))
+        p.drawLine(104, 390, 224, 390)
+        # 功能清单（4 行收在页脚上方，避免和底部 MIT 小字重叠）
+        items = ["Clicker", "Macro Recorder", "Script Library", "AI Macro"]
+        y = 406
+        p.setFont(font(sans, 22))
+        for it in items:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(COBALT))
+            p.drawEllipse(QPointF(56, y + 15), 4, 4)
+            p.setPen(QColor("#D6D2C8"))
+            p.drawText(QRectF(74, y, 226, 30), Qt.AlignLeft | Qt.AlignVCenter, it)
+            y += 43
+        # 底部小字
+        p.setPen(QColor("#7B776E"))
+        p.setFont(font(sans, 15))
+        p.drawText(QRectF(0, H - 42, W, 24), Qt.AlignHCenter | Qt.AlignVCenter,
+                   "Open Source · MIT")
         p.end()
-        big.save(str(WIZARD), "BMP")
+        card.save(str(WIZARD), "BMP")
+
+        # ---- 右上小图 110x110（2x of 55x55）----
+        small = QImage(110, 110, QImage.Format_ARGB32)
+        small.fill(QColor(PAPER))
+        p = QPainter(small)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.drawImage(20, 20, avatar(70, 18))
+        p.end()
+        small.save(str(WIZARD_SMALL), "BMP")
+
+        # ---- 正文背景 1192x864（2x of 596x432，比例 497:360）----
+        BW, BH = 1192, 864
+        back = QImage(BW, BH, QImage.Format_ARGB32)
+        back.fill(QColor(PAPER))
+        p = QPainter(back)
+        p.setRenderHint(QPainter.Antialiasing)
+        g2 = QLinearGradient(0, 0, BW, BH)
+        g2.setColorAt(0.0, QColor("#FAF9F5"))
+        g2.setColorAt(0.55, QColor(PAPER))
+        g2.setColorAt(1.0, QColor("#EEEBE2"))
+        p.fillRect(0, 0, BW, BH, g2)
+        # 右下角极淡的同心细环
+        cx, cy = BW - 96, BH - 128
+        for r in (208, 308, 408):
+            p.setPen(QPen(QColor(22, 22, 22, 10), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), r, r)
+        # 细纸纹：低透明度的小点，避免大块纯色显得空
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(22, 22, 22, 7))
+        rnd = random.Random(20261220)
+        for _ in range(1500):
+            p.drawEllipse(QPointF(rnd.randrange(0, BW), rnd.randrange(0, BH)), 1, 1)
+        p.end()
+        back.save(str(WIZARD_BACK), "PNG")
         return ICON if ICON.exists() else None
     except Exception as exc:
         print(f"Image assets generation skipped: {exc}", flush=True)
@@ -111,13 +209,16 @@ def run(cmd: list[str], **kw) -> None:
 
 
 def find_inno() -> Path | None:
-    """按常见安装路径找 Inno Setup 编译器。"""
+    """按常见安装路径找 Inno Setup 编译器（含当前用户安装）。"""
+    local = os.environ.get("LOCALAPPDATA", "")
     candidates = [
         Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
         Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
         Path(r"C:\Program Files (x86)\Inno Setup 7\ISCC.exe"),
         Path(r"C:\Program Files\Inno Setup 7\ISCC.exe"),
     ]
+    if local:
+        candidates.insert(0, Path(local) / "Programs/Inno Setup 6/ISCC.exe")
     for p in candidates:
         if p.exists():
             return p

@@ -118,7 +118,7 @@ class BindCapture(QDialog):
         # 图标：一个简化的键盘
         icon = QPainterPath()
         icon.addRoundedRect(QRectF(card.center().x() - 17, card.top() + 26, 34, 22), 6, 6)
-        p.setPen(QPen(theme.qc(theme.ACCENT), 1.8))
+        p.setPen(QPen(theme.qc(theme.TEXT), 1.8))
         p.setBrush(Qt.NoBrush)
         p.drawPath(icon)
         p.drawLine(card.center().x() - 9, card.top() + 40, card.center().x() + 9, card.top() + 40)

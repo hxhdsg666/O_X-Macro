@@ -13,23 +13,9 @@ from datetime import datetime
 from .. import config
 
 
-def human_duration(ms: int) -> str:
-    """毫秒转人话：3.1s / 1m20s。"""
-    try:
-        n = int(ms)
-    except (TypeError, ValueError):
-        return "—"
-    if n < 1000:
-        return f"{n}ms"
-    sec = n / 1000.0
-    if sec < 60:
-        return f"{sec:.1f}s"
-    return f"{int(sec // 60)}m{int(sec % 60)}s"
-
-
 def human_created(created: str, now: datetime | None = None) -> str:
     """创建时间转人话：今天显示「今天 14:32」，昨天显示「昨天 09:05」，
-    更早显示「12-03 21:40」，跨年才带年份。"""
+    更早显示「12-03 21:40」，跨年才带年份。英文界面下 Today / Yesterday。"""
     try:
         dt = datetime.fromisoformat(str(created))
     except (TypeError, ValueError):
@@ -38,12 +24,21 @@ def human_created(created: str, now: datetime | None = None) -> str:
     days = (ref.date() - dt.date()).days
     hm = dt.strftime("%H:%M")
     if days == 0:
-        return f"今天 {hm}"
+        return f"{_word('今天')} {hm}"
     if days == 1:
-        return f"昨天 {hm}"
+        return f"{_word('昨天')} {hm}"
     if dt.year == ref.year:
         return dt.strftime("%m-%d %H:%M")
     return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def _word(text: str) -> str:
+    """界面词走 i18n；中文模式下原样返回。"""
+    try:
+        from .. import i18n
+        return i18n.t(text)
+    except Exception:
+        return text
 
 
 @dataclass
@@ -284,8 +279,13 @@ def default_name(app: str) -> str:
 
 
 def human_duration(ms: int) -> str:
-    if ms <= 0:
+    """毫秒转人话：0.8s / 1:20.5（60 秒以上按分:秒显示）。"""
+    try:
+        n = int(ms)
+    except (TypeError, ValueError):
+        return "—"
+    if n <= 0:
         return "0.0s"
-    if ms < 60000:
-        return f"{ms / 1000:.1f}s"
-    return f"{ms // 60000}:{(ms % 60000) / 1000:04.1f}"
+    if n < 60000:
+        return f"{n / 1000:.1f}s"
+    return f"{n // 60000}:{(n % 60000) / 1000:04.1f}"

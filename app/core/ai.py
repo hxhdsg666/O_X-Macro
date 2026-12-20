@@ -875,6 +875,33 @@ def _mouse_sensitivity() -> int | None:
 _ENV_CACHE: dict = {"t": 0.0, "v": None}
 
 
+def _os_name() -> str:
+    """操作系统名。Windows 上直接给 Windows，不走 platform.system()。"""
+    if os.name == "nt":
+        return "Windows"
+    try:
+        return platform.system()
+    except Exception:
+        return ""
+
+
+def _os_version() -> str:
+    """系统版本串。Windows 上 platform.version() 会触发两次 WMI 查询
+    （实测 50~60ms，且会拖慢 AI 页首帧）；sys.getwindowsversion() 是
+    纯内存调用，毫秒级，格式与 platform.version() 一致（10.0.26100）。"""
+    if os.name == "nt":
+        try:
+            import sys as _sys
+            v = _sys.getwindowsversion()
+            return f"{v.major}.{v.minor}.{v.build}"
+        except Exception:
+            pass
+    try:
+        return platform.version()
+    except Exception:
+        return ""
+
+
 def env_info() -> dict:
     """采集与宏生成有关的本机信息；任何失败都降级为空串，不影响主流程。
 
@@ -887,8 +914,8 @@ def env_info() -> dict:
     if cached and now - float(_ENV_CACHE.get("t") or 0) < 2.0:
         return dict(cached)
     info: dict = {
-        "os": platform.system(),
-        "os_version": platform.version(),
+        "os": _os_name(),
+        "os_version": _os_version(),
         "machine": platform.machine(),
         "mouse_speed": _mouse_sensitivity(),
     }

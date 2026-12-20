@@ -33,13 +33,13 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
-    QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion,
 )
 from PySide6.QtWidgets import QWidget
 
-from . import theme
+from . import __version__, i18n, theme
 
 # 状态
 LOADING = 0
@@ -53,7 +53,7 @@ _SLASH_DEG = -22.0
 # 劈开两半的最大缝宽（像素）
 _MAX_GAP = 150.0
 # 放大阶段程序画面的起始缩放
-_ZOOM_FROM = 0.72
+_ZOOM_FROM = 0.93
 
 
 class BootScreen(QWidget):
@@ -75,7 +75,8 @@ class BootScreen(QWidget):
         self._elapsed = 0.0      # 启动动画已进行的总时长（毫秒）
         self._started = False
         self._ready = False       # 主窗口是否已就绪
-        self._min_shown = 900.0   # 最短展示时长（毫秒）
+        self._min_shown = 760.0   # 最短展示时长（毫秒）：主窗就绪即收尾，不硬等
+        self._clock = QElapsedTimer()
 
         self._logo = QPixmap()
         self._scene_pm = QPixmap()           # 加载画面离屏快照（碎片用）
@@ -112,7 +113,18 @@ class BootScreen(QWidget):
         self.show()
         self.raise_()
         self._started = True
+        self._clock.start()
         self._timer.start()
+        # 劈砍阶段要用整屏加载画面当碎片底图：在加载动画的空档里先渲染好，
+        # 避免进入 SLASH 那一帧才同步渲染整屏（掉一帧）。
+        QTimer.singleShot(60, self._warm_scene)
+
+    def _warm_scene(self) -> None:
+        if self._state == LOADING and self._scene_pm.isNull() and self.width() > 0:
+            try:
+                self._render_scene_pm(QRectF(self.rect()).size())
+            except Exception:
+                pass
 
     def set_target(self, win: QWidget | None) -> None:
         """登记真实主窗口：放大阶段要抓它的画面。"""
@@ -130,13 +142,16 @@ class BootScreen(QWidget):
 
     # ------------------------------------------------------------------
     def _tick(self) -> None:
-        dt = 0.016
+        # 用真实帧间隔驱动时间轴：慢机器上不会把动画拖成慢动作，
+        # 高刷屏上也不会白跑多余的帧。
+        dt = min(0.05, max(0.001, self._clock.restart() / 1000.0))
         self._elapsed += dt * 1000.0
         self._t += dt
 
         if self._state == LOADING:
             # 主窗口就绪且已展示够时间 → 进入劈砍
             if self._ready and self._elapsed >= self._min_shown:
+                self._ensure_win_rect()
                 self._state = SLASH
                 self._t = 0.0
             self.update()
@@ -173,16 +188,25 @@ class BootScreen(QWidget):
         """
         if self._target is None:
             return
+        self._ensure_win_rect()
         try:
             pm = self._target.grab()
             if not pm.isNull():
                 self._win_pix = pm
-            geo = self._target.frameGeometry()
-            # 换算到本层坐标系：本层覆盖整屏，主窗口是其中的一个矩形
-            self._win_rect = QRectF(geo).translated(-self.geometry().topLeft())
         except Exception:
             self._win_pix = None
         self._set_target_content(False)
+
+    def _ensure_win_rect(self) -> None:
+        """把主窗口矩形换算到本层坐标系（本层覆盖整屏）。"""
+        if self._target is None or not self._win_rect.isEmpty():
+            return
+        try:
+            geo = self._target.frameGeometry()
+            if geo.isValid():
+                self._win_rect = QRectF(geo).translated(-self.geometry().topLeft())
+        except Exception:
+            pass
 
     def _set_target_content(self, visible: bool) -> None:
         if self._target is None:
@@ -219,64 +243,168 @@ class BootScreen(QWidget):
     # -- 阶段 1：加载 ----------------------------------------------------
     def _paint_loading(self, p: QPainter, full: QRectF) -> None:
         self._paint_scene(p, full)
-        # 呼吸光晕叠在最上层，让静止画面也有呼吸感
-        c = full.center()
-        pulse = 0.5 + 0.5 * math.sin(self._elapsed / 620.0)
-        halo = QColor(theme.qc(theme.ACCENT))
-        halo.setAlpha(int(10 + 14 * pulse))
-        p.save()
-        p.setPen(Qt.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(c, 150 + 12 * pulse, 150 + 12 * pulse)
-        p.restore()
+        # 呼吸光晕已画在 _paint_scene 里；这里只负责按时间轴重绘
+        # （paintEvent 每次都会调 _paint_loading，光晕随 _elapsed 呼吸）。
 
     # -- 品牌画面 --------------------------------------------------------
-    def _paint_scene(self, p: QPainter, full: QRectF) -> None:
-        """加载阶段的完整画面：暗底 + 图标 + 标题 + 进度。"""
+    def _paint_scene(self, p: QPainter, full: QRectF,
+                     elapsed: float | None = None) -> None:
+        """加载阶段：一张编辑式启动扉页，而非一个孤零零的图标。
+
+        版式：四角元信息 + 细裁切线 + 环绕旋转的墨色圆环 + 用户品牌照片
+        + 宋体大字 + 有呼吸的加载线。elapsed 传 None 用当前时间；
+        预渲染碎片底图时传固定值，避免把「刚淡入到一半」的画面切碎。
+        """
+        t = float(self._elapsed if elapsed is None else elapsed)
+        w, h = full.width(), full.height()
+        c = full.center()
+        intro = _ease_out(min(1.0, t / 420.0))
+        late = _ease_out(min(1.0, max(0.0, (t - 80.0) / 420.0)))
         bg = QColor(theme.qc(theme.BG))
-        bg.setAlpha(250)
+        bg.setAlpha(252)
         p.fillRect(full, bg)
 
-        c = full.center()
-        # 光晕呼吸
-        pulse = 0.5 + 0.5 * math.sin(self._elapsed / 620.0)
-        halo = QColor(theme.qc(theme.ACCENT))
-        halo.setAlpha(int(26 + 24 * pulse))
-        p.setPen(Qt.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(c, 132 + 10 * pulse, 132 + 10 * pulse)
+        # ---- 极淡的同心圆：给中心一个「工作台」的空间感 -----------------
+        p.setBrush(Qt.NoBrush)
+        for r, a in ((238, 18), (322, 12), (430, 7), (570, 4)):
+            ring = QColor(theme.qc(theme.TEXT))
+            ring.setAlpha(a + int(8 * intro))
+            p.setPen(QPen(ring, 1.0))
+            p.drawEllipse(QPointF(c.x(), c.y() - 44.0), r, r)
 
-        self._draw_logo_circle(p, QRectF(c.x() - 84, c.y() - 96, 168, 168))
+        # ---- 四角裁切线：像印刷打样一样，让整屏不是空白 -----------------
+        p.setPen(QPen(theme.with_alpha(theme.LINE2, 150), 1.0))
+        ax, ay = 280.0 * intro + 20, 222.0 * intro + 20
+        for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            x = c.x() + sx * ax
+            y = c.y() - 42 + sy * ay
+            p.drawLine(QPointF(x - 7, y), QPointF(x + 7, y))
+            p.drawLine(QPointF(x, y - 7), QPointF(x, y + 7))
 
-        # 标题
-        self._bold.setPixelSize(22)
-        self._bold.setBold(True)
-        p.setFont(self._bold)
-        p.setPen(theme.qc(theme.TEXT))
-        p.drawText(QRectF(c.x() - 220, c.y() + 88, 440, 32),
-                   Qt.AlignHCenter | Qt.AlignVCenter, "O_X 宏")
-
-        # 状态文字
-        self._font.setPixelSize(12)
+        # ---- 顶部元信息 + 一条长出来的细线 ------------------------------
+        self._font.setPixelSize(11)
+        self._font.setWeight(QFont.Normal)
+        self._font.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
         p.setFont(self._font)
         p.setPen(theme.qc(theme.TEXT3))
-        p.drawText(QRectF(c.x() - 220, c.y() + 120, 440, 22),
-                   Qt.AlignHCenter | Qt.AlignVCenter, "正在加载…")
+        margin = 54.0
+        p.drawText(QRectF(margin, 40, w - 2 * margin, 20),
+                   Qt.AlignLeft | Qt.AlignVCenter,
+                   "O_X   /   LOCAL MACRO STUDIO")
+        p.drawText(QRectF(margin, 40, w - 2 * margin, 20),
+                   Qt.AlignRight | Qt.AlignVCenter, f"v{__version__}")
+        line_y = 70.0
+        p.setPen(QPen(theme.with_alpha(theme.LINE2, 170), 1.0))
+        p.drawLine(QPointF(margin, line_y),
+                   QPointF(margin + (w - 2 * margin) * intro, line_y))
 
-        # 进度条：来回扫的一道高光，暗示「还在动」
-        bw, bh = 220, 3
-        bar = QRectF(c.x() - bw / 2, c.y() + 160, bw, bh)
+        # ---- 底部元信息：本地运行承诺 + 状态编号 -------------------------
+        p.setPen(theme.qc(theme.TEXT3))
+        base_y = h - 52.0
+        p.drawText(QRectF(margin, base_y, w - 2 * margin, 20),
+                   Qt.AlignLeft | Qt.AlignVCenter,
+                   i18n.t("本机运行 · 数据不上传"))
+        p.drawText(QRectF(margin, base_y, w - 2 * margin, 20),
+                   Qt.AlignRight | Qt.AlignVCenter,
+                   "LOCAL WORKSPACE   ·   001")
+
+        # ---- 中心标识：圆角照片 + 旋转弧线 + 轨道点 ---------------------
+        p.save()
+        p.setOpacity(late)
+        logo_side = 108.0
+        logo_rect = QRectF(c.x() - logo_side / 2, c.y() - 192.0,
+                           logo_side, logo_side)
+        orbit = logo_rect.adjusted(-18, -18, 18, 18)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(theme.with_alpha(theme.LINE2, 255), 1.0))
+        p.drawEllipse(orbit)
+        # 两段绕圈走的圆弧：不用渐变、不发光，只靠运动表达「正在启动」
+        arc_color = QColor(theme.qc(theme.ACCENT))
+        p.setPen(QPen(arc_color, 2.0, Qt.SolidLine, Qt.RoundCap))
+        start = int((t / 1000.0 * 68.0) % 360.0 * 16)
+        p.drawArc(orbit, start, 64 * 16)
+        p.drawArc(orbit, start + 180 * 16, 18 * 16)
+        ang = math.radians((t / 1000.0 * 68.0 - 90.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(arc_color)
+        p.drawEllipse(QPointF(orbit.center().x() + math.cos(ang) * orbit.width() / 2,
+                              orbit.center().y() + math.sin(ang) * orbit.height() / 2),
+                      3.2, 3.2)
+        self._draw_logo_rounded(p, logo_rect, 28.0)
+        p.restore()
+
+        # ---- 宋体字标：从下方 8px 轻轻升起 -----------------------------
+        p.save()
+        p.setOpacity(late)
+        self._bold = QFont(theme.DISPLAY.strip('"'))
+        self._bold.setPixelSize(56)
+        self._bold.setWeight(QFont.DemiBold)
+        self._bold.setLetterSpacing(QFont.AbsoluteSpacing, 1.5)
+        p.setFont(self._bold)
+        p.setPen(theme.qc(theme.TEXT))
+        rise = 8.0 * (1.0 - late)
+        p.drawText(QRectF(c.x() - 320, c.y() - 40 + rise, 640, 72),
+                   Qt.AlignHCenter | Qt.AlignVCenter, "O_X 宏")
+
+        self._font.setPixelSize(12)
+        self._font.setLetterSpacing(QFont.AbsoluteSpacing, 2.4)
+        self._font.setWeight(QFont.Normal)
+        p.setFont(self._font)
+        p.setPen(theme.qc(theme.TEXT3))
+        p.drawText(QRectF(c.x() - 260, c.y() + 34 + rise, 520, 22),
+                   Qt.AlignHCenter | Qt.AlignVCenter, i18n.t("本地宏工作室"))
+
+        # 字标下方的一截墨线
+        p.setPen(QPen(theme.qc(theme.TEXT), 2.0, Qt.SolidLine, Qt.RoundCap))
+        line_w = 28.0 * intro
+        p.drawLine(QPointF(c.x() - line_w / 2, c.y() + 68),
+                   QPointF(c.x() + line_w / 2, c.y() + 68))
+        p.restore()
+
+        # ---- 加载线 + 有节律地吐字的说明 -------------------------------
+        p.save()
+        p.setOpacity(_ease_out(min(1.0, max(0.0, (t - 180.0) / 420.0))))
+        bw, bh = 300.0, 2.0
+        bar = QRectF(c.x() - bw / 2, c.y() + 112.0, bw, bh)
         track = QColor(theme.qc(theme.LINE2))
         track.setAlpha(120)
         p.setPen(Qt.NoPen)
         p.setBrush(track)
-        p.drawRoundedRect(bar, 1.5, 1.5)
-        pos = (math.sin(self._elapsed / 520.0) * 0.5 + 0.5)
-        head = QColor(theme.qc(theme.ACCENT))
-        p.setBrush(head)
-        seg = 64
+        p.drawRoundedRect(bar, bh / 2, bh / 2)
+        phase = (t / 1000.0) * 1.65
+        pos = 0.5 - 0.5 * math.cos(phase)        # 0..1 平滑往返，不硬折返
+        seg = 86.0
         x = bar.x() + pos * (bar.width() - seg)
-        p.drawRoundedRect(QRectF(x, bar.y(), seg, bh), 1.5, 1.5)
+        p.setBrush(theme.qc(theme.ACCENT))
+        p.drawRoundedRect(QRectF(x, bar.y(), seg, bh), bh / 2, bh / 2)
+
+        self._font.setPixelSize(12)
+        self._font.setLetterSpacing(QFont.AbsoluteSpacing, 0.8)
+        p.setFont(self._font)
+        p.setPen(theme.qc(theme.TEXT2))
+        dots = "·" * (1 + int(t / 330.0) % 3)
+        p.drawText(QRectF(c.x() - 260, bar.bottom() + 16, 520, 22),
+                   Qt.AlignHCenter | Qt.AlignVCenter,
+                   i18n.t("正在整理你的工作台") + "  " + dots)
+        p.restore()
+
+    def _draw_logo_rounded(self, p: QPainter, box: QRectF, radius: float) -> None:
+        """圆角方形品牌照片（与顶栏、AI 头像同一种裁切）。"""
+        if self._logo.isNull():
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.qc(theme.INSET))
+            p.drawRoundedRect(box, radius, radius)
+            return
+        scaled, dx, dy = self._scaled_logo(box)
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(box, radius, radius)
+        p.setClipPath(clip)
+        p.drawPixmap(int(dx), int(dy), scaled)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(theme.with_alpha(theme.LINE2, 220), 1.0))
+        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
 
     # -- 图标绘制 --------------------------------------------------------
     def _scaled_logo(self, box: QRectF) -> tuple[QPixmap, float, float]:
@@ -361,8 +489,9 @@ class BootScreen(QWidget):
         gap = _MAX_GAP * _ease_out(grow)
 
         # 上：被劈开的两半加载画面。
-        # 关键：裂缝那一条**什么都不画**，于是下面的真实程序透出来。
         self._paint_fragments(p, full, dx, dy, nx, ny, gap, 1.0)
+        # 缝只在主窗口矩形里露出实时界面，其余部分补回加载底图
+        self._paint_gap_cover(p, full, c, dx, dy, nx, ny, gap)
 
         # 缝边高光
         if gap > 1.0:
@@ -404,6 +533,41 @@ class BootScreen(QWidget):
             p.drawPixmap(0, 0, self._scene_pm)
             p.restore()
 
+    def _gap_path(self, c: QPointF, dx: float, dy: float, nx: float, ny: float,
+                  gap: float) -> QPainterPath:
+        """刀痕缝隙：两条平行边界线夹出的带状区域。"""
+        R = 4200.0
+        a = QPointF(c.x() - dx * R, c.y() - dy * R)
+        b = QPointF(c.x() + dx * R, c.y() + dy * R)
+        h = gap * 0.5
+        path = QPainterPath()
+        path.moveTo(a.x() - nx * h, a.y() - ny * h)
+        path.lineTo(b.x() - nx * h, b.y() - ny * h)
+        path.lineTo(b.x() + nx * h, b.y() + ny * h)
+        path.lineTo(a.x() + nx * h, a.y() + ny * h)
+        path.closeSubpath()
+        return path
+
+    def _paint_gap_cover(self, p: QPainter, full: QRectF, c: QPointF,
+                         dx: float, dy: float, nx: float, ny: float,
+                         gap: float) -> None:
+        """缝在主窗口之外的部分继续画加载底图。
+
+        之前整条斜缝都透明，主窗以外的区域会漏出桌面图标，看起来像花屏。
+        这里只让主窗口矩形那一段透出实时界面。
+        """
+        if gap <= 0.5 or self._scene_pm.isNull():
+            return
+        gp = self._gap_path(c, dx, dy, nx, ny, gap)
+        region = QRegion(gp.toFillPolygon().toPolygon())
+        win = self._win_rect.toRect()
+        if win.isValid() and not win.isEmpty():
+            region = region.subtracted(QRegion(win))
+        p.save()
+        p.setClipRegion(region)
+        p.drawPixmap(0, 0, self._scene_pm)
+        p.restore()
+
     def _render_scene_pm(self, size) -> None:
         """把加载画面预渲染成一张位图：碎片阶段只做裁剪平移，不再重画。"""
         w = max(1, int(size.width()))
@@ -411,7 +575,9 @@ class BootScreen(QWidget):
         pm = QPixmap(w, h)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
-        self._paint_scene(p, QRectF(0, 0, w, h))
+        # 固定取完成态：否则 60ms 时截到的只是淡入中的半成品，
+        # 劈开时碎片会突然变淡/缺字。
+        self._paint_scene(p, QRectF(0, 0, w, h), elapsed=1400.0)
         p.end()
         self._scene_pm = pm
 
@@ -448,33 +614,40 @@ class BootScreen(QWidget):
     # -- 阶段 3：放大成形 ------------------------------------------------
     def _paint_zoom(self, p: QPainter, full: QRectF) -> None:
         t = self._t
-        dx, dy, nx, ny = self._slash_axes()
         c = full.center()
 
-        # 程序画面：以它自己的中心从 0.72 瞬间放大到 1.0
+        # 不再把带字的加载残片叠到新界面上（那是之前双影/糊字的来源）。
+        # 这一段只做三件事：纯色幕布 → 主窗从 0.94 放大归位 → 幕布淡出。
+        fade = _ease_out(min(1.0, max(0.0, (t - 0.58) / 0.42)))
+        bg = QColor(theme.qc(theme.BG))
+        bg.setAlpha(int(255 * (1.0 - fade)))
+        p.fillRect(full, bg)
+
         if self._win_pix is not None and not self._win_pix.isNull():
             k = _ZOOM_FROM + (1.0 - _ZOOM_FROM) * _ease_out_quint(t)
             wc = self._win_rect.center()
+            # 快照外一圈极细的强调色描边：让「放大归位」有可读的轮廓，
+            # 也不会盖住任何文字。随窗口一起缩放，结束前淡掉。
+            rim = QColor(theme.qc(theme.ACCENT))
+            rim.setAlpha(int(80 * (1.0 - _ease_out(t))))
             p.save()
             p.translate(wc.x(), wc.y())
             p.scale(k, k)
             p.translate(-wc.x(), -wc.y())
+            r = self._win_rect.adjusted(2, 2, -2, -2)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(rim, 2.0))
+            p.drawRoundedRect(r, theme.R_WINDOW, theme.R_WINDOW)
             p.drawPixmap(self._win_rect.topLeft(), self._win_pix)
             p.restore()
 
-        # 加载碎片继续往外飞并淡出，缝同时合拢
-        gap = _MAX_GAP * (1.0 - _ease_out(t))
-        self._paint_fragments(p, full, dx, dy, nx, ny, gap, 1.0 - t)
-
-        # 刀光余韵：一条快速淡出的光线
-        if t < 0.45:
-            alpha = int(190 * (1.0 - t / 0.45))
-            pen = QColor(255, 255, 255)
-            pen.setAlpha(alpha)
-            p.setPen(QPen(pen, 4.0, Qt.SolidLine, Qt.RoundCap))
-            span = 1700.0
-            p.drawLine(QPointF(c.x() - dx * span, c.y() - dy * span),
-                       QPointF(c.x() + dx * span, c.y() + dy * span))
+        # 结束时留一道 1px 的细白线在窗口轮廓上，随幕布一起消失
+        if t > 0.2:
+            alpha = int(70 * (1.0 - _ease_out(t)))
+            p.setPen(QPen(QColor(255, 255, 255, alpha), 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(self._win_rect.adjusted(0.5, 0.5, -0.5, -0.5),
+                              theme.R_WINDOW, theme.R_WINDOW)
 
 
 def _ease_out(t: float) -> float:
