@@ -198,10 +198,9 @@ class ResponsivePage(QWidget):
 
     # 两栏布局的最小宽度约 830，所以阈值必须高于它，否则永远触发不了折叠；
     # 再用两个阈值做迟滞，避免折叠后宽度变化引起来回切换
-    # 宏录制页两栏的真实最小宽度约 850px；阈值必须略高于它，否则
-    # QScrollArea 不会把页面压到阈值以下，折叠永远触发不了。
-    NARROW_AT = 860
-    WIDE_AT = 892
+    # 宏录制页两栏最小宽约 850px；900px 折叠，920px 才展开。
+    NARROW_AT = 900
+    WIDE_AT = 920
 
     def __init__(self, parent=None):
         super().__init__(parent)

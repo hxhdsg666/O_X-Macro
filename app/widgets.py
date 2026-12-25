@@ -7,12 +7,11 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 from PySide6.QtCore import (
-    Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
-    Signal,
+    Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
+    QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
@@ -140,10 +139,10 @@ CARD_EMOJI = {
 
 
 class Card(QFrame):
-    """圆角卡片：标题左侧一道主色短竖条 + 标题 + 右上角说明文字。"""
+    """小圆角面板：标题 + 右上角说明文字，紧凑内边距。"""
 
     def __init__(self, title: str = "", sub: str = "", parent=None,
-                 margins=(24, 20, 24, 22), spacing: int = 12,
+                 margins=(18, 14, 18, 16), spacing: int = 10,
                  extra: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("Card")
@@ -174,7 +173,7 @@ class Card(QFrame):
                 self.sub_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 h.addWidget(self.sub_label)
             # 用最小高度而不是固定 20：标题栏里放 26px 按钮时不会被裁
-            head.setMinimumHeight(20)
+            head.setMinimumHeight(18)
             self._lay.addWidget(head)
 
     def body(self) -> QVBoxLayout:
@@ -270,11 +269,7 @@ class Block(QFrame):
 
 
 class NavItem(QWidget):
-    """侧栏导航项：矢量图标 + 文字；选中是纸面托起的一枚浅色药丸，没有彩色竖条。
-
-    用 QWidget 自绘而不是 QPushButton：选中/悬停背景要平滑过渡，
-    图标颜色也要跟着状态走（矢量图标按状态色重新着色，结果有缓存）。
-    """
+    """顶栏导航项：图标与文字；悬停淡入圆角底，选中用 2px 信号线标记。"""
 
     clicked = Signal()
 
@@ -305,12 +300,11 @@ class NavItem(QWidget):
         h.addStretch(1)
 
         self._hover_anim = QPropertyAnimation(self, b"hover_t", self)
-        self._hover_anim.setDuration(140)
+        self._hover_anim.setDuration(150)
         self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._compact = False
         self._sync()
 
-    # -- 悬停过渡动画属性 ------------------------------------------------
     def _get_hover_t(self) -> float:
         return self._hover_t
 
@@ -351,22 +345,24 @@ class NavItem(QWidget):
     def isChecked(self) -> bool:
         return self._checked
 
-    def _animate_hover(self, on: bool) -> None:
-        self._hover_anim.stop()
-        self._hover_anim.setStartValue(self._hover_t)
-        self._hover_anim.setEndValue(1.0 if on else 0.0)
-        self._hover_anim.start()
-
     def enterEvent(self, e):
         self._hover = True
         self._sync()
-        self._animate_hover(True)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+        self.update()
         super().enterEvent(e)
 
     def leaveEvent(self, e):
         self._hover = False
         self._sync()
-        self._animate_hover(False)
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+        self.update()
         super().leaveEvent(e)
 
     def mousePressEvent(self, e):
@@ -381,36 +377,36 @@ class NavItem(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
 
-        # 悬停：平滑淡入的浅色底；选中：白色纸面药丸 + 极细描边
+        # 悬停淡入圆角底；选中由底部 2px 信号线标记。
         if self._hover_t > 0.01 and not self._checked:
             p.setPen(Qt.NoPen)
             c = theme.qc(theme.HOVER)
             c.setAlpha(int(c.alpha() * self._hover_t))
             p.setBrush(c)
-            p.drawRoundedRect(QRectF(0, 1, self.width(), self.height() - 2), 13, 13)
+            p.drawRoundedRect(QRectF(0, 2, self.width(), self.height() - 4), 8, 8)
 
         if self._checked:
-            p.setPen(theme.with_alpha(theme.LINE, 255))
-            p.setBrush(theme.qc(theme.CARD))
-            p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 13, 13)
+            left = self._emoji.x()
+            right = self._text.geometry().right() if self._text.isVisible() else self._emoji.geometry().right()
+            p.fillRect(left, self.height() - 3, max(1, right - left), 2, theme.qc(theme.ACCENT))
 
 
 # ----------------------------------------------------------------------------
 # 自绘开关
 # ----------------------------------------------------------------------------
 class Switch(QWidget):
-    """38x21 的胶囊开关，带 160ms 缓动。"""
+    """38x20 的胶囊拨动开关：短行程 120ms 定位，青柠表示接通。"""
 
     toggled = Signal(bool)
 
     def __init__(self, checked: bool = False, parent=None):
         super().__init__(parent)
-        self.setFixedSize(38, 21)
+        self.setFixedSize(38, 20)
         self.setCursor(Qt.PointingHandCursor)
         self._checked = checked
         self._knob = 1.0 if checked else 0.0
         self._anim = QPropertyAnimation(self, b"knob", self)
-        self._anim.setDuration(160)
+        self._anim.setDuration(120)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
     # --- 供动画使用的 Qt 属性 ---
@@ -451,23 +447,23 @@ class Switch(QWidget):
         r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         t = self._knob
 
-        # 底槽颜色：灰 → 强调色
-        off_bg, on_bg = theme.qc(theme.TRACK), theme.qc(theme.TEXT)
+        # 底槽：断开后中性槽，闭合青柠信号色
+        off_bg, on_bg = theme.qc(theme.INSET), theme.qc(theme.ACCENT)
         bg = QColor(
             int(off_bg.red() + (on_bg.red() - off_bg.red()) * t),
             int(off_bg.green() + (on_bg.green() - off_bg.green()) * t),
             int(off_bg.blue() + (on_bg.blue() - off_bg.blue()) * t),
             int(off_bg.alpha() + (on_bg.alpha() - off_bg.alpha()) * t),
         )
-        p.setPen(Qt.NoPen)
+        p.setPen(QPen(theme.qc(theme.LINE2), 1.0))
         p.setBrush(bg)
-        p.drawRoundedRect(r, 10.5, 10.5)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 
-        # 圆钮
-        d = 15.0
-        x = 2.0 + t * (self.width() - d - 4.0)
-        k0 = QColor("#FFFFFF") if theme.IS_LIGHT else theme.qc(theme.TEXT3)
-        k1 = theme.qc(theme.BG)
+        # 圆形滑块，微带按压感
+        d = 14.0
+        x = 3.0 + t * (self.width() - d - 6.0)
+        k0 = theme.qc(theme.TEXT3)
+        k1 = theme.qc(theme.ON_ACCENT)
         knob_color = QColor(
             int(k0.red() + (k1.red() - k0.red()) * t),
             int(k0.green() + (k1.green() - k0.green()) * t),
@@ -476,163 +472,6 @@ class Switch(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(knob_color)
         p.drawEllipse(QRectF(x, (self.height() - d) / 2, d, d))
-
-
-# ----------------------------------------------------------------------------
-# 自绘大圆按钮（连点器电源）
-# ----------------------------------------------------------------------------
-class PowerButton(QWidget):
-    """连点器主开关：外圈呼吸光晕 + 电源符号。"""
-
-    clicked = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(120, 120)
-        self.setCursor(Qt.PointingHandCursor)
-        self._on = False
-        self._pulse = 0.0
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
-        self._timer.timeout.connect(self._tick)
-
-    def _tick(self) -> None:
-        # 60fps 的呼吸光晕（步长按 16ms 换算，约 1.14s 一个周期）
-        self._pulse = (self._pulse + 0.014) % 1.0
-        self.update()
-
-    def is_on(self) -> bool:
-        return self._on
-
-    def set_on(self, on: bool) -> None:
-        self._on = on
-        if on:
-            self._timer.start()
-        else:
-            self._timer.stop()
-            self._pulse = 0.0
-        self.update()
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.clicked.emit()
-        super().mousePressEvent(e)
-
-    def enterEvent(self, e):
-        self.update()
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        cx, cy = self.width() / 2, self.height() / 2
-        R = 48.0
-
-        # 开启时只留一圈极淡的呼吸，不做霓虹辉光
-        if self._on:
-            glow = 0.5 + 0.5 * math.sin(self._pulse * math.tau)
-            p.setPen(Qt.NoPen)
-            p.setBrush(theme.with_alpha(theme.ACCENT, int(14 + 12 * glow)))
-            p.drawEllipse(QPointF(cx, cy), R + 10, R + 10)
-
-        # 底盘：静态的柔和填充，靠明度差不靠渐变
-        p.setBrush(theme.with_alpha(theme.ACCENT, 44) if self._on else theme.qc(theme.INSET))
-        ring = (theme.with_alpha(theme.ACCENT, 140) if self._on
-                else theme.qc(theme.LINE2))
-        p.setPen(QPen(ring, 1.2))
-        p.drawEllipse(QPointF(cx, cy), R, R)
-
-        # 电源符号
-        p.setPen(QPen(theme.qc(theme.ACCENT) if self._on else theme.qc(theme.TEXT2),
-                      2.3, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(cx, cy - 16), QPointF(cx, cy + 1))
-        p.drawArc(QRectF(cx - 15, cy - 16, 30, 30), 62 * 16, 296 * 16)
-
-
-# ----------------------------------------------------------------------------
-# 自绘录制按钮
-# ----------------------------------------------------------------------------
-class RecordButton(QWidget):
-    """大圆录制键：圆点 ⇄ 方块 的形变 + 录制时脉冲。"""
-
-    toggled = Signal(bool)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(120, 120)
-        self.setCursor(Qt.PointingHandCursor)
-        self._recording = False
-        self._t = 0.0
-        self._pulse = 0.0
-        self._anim = QPropertyAnimation(self, b"t", self)
-        self._anim.setDuration(240)
-        self._anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
-        self._timer.timeout.connect(self._tick)
-
-    def _tick(self) -> None:
-        # 60fps 的录制脉冲（约 1.3s 一个周期）
-        self._pulse = (self._pulse + 0.012) % 1.0
-        self.update()
-
-    def _get_t(self) -> float:
-        return self._t
-
-    def _set_t(self, v: float) -> None:
-        self._t = v
-        self.update()
-
-    t = Property(float, _get_t, _set_t)
-
-    def is_recording(self) -> bool:
-        return self._recording
-
-    def set_recording(self, on: bool, emit: bool = True) -> None:
-        if on == self._recording:
-            return
-        self._recording = on
-        self._anim.stop()
-        self._anim.setStartValue(self._t)
-        self._anim.setEndValue(1.0 if on else 0.0)
-        self._anim.start()
-        if on:
-            self._timer.start()
-        else:
-            self._timer.stop()
-            self._pulse = 0.0
-        if emit:
-            self.toggled.emit(on)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.set_recording(not self._recording)
-        super().mousePressEvent(e)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        cx, cy = self.width() / 2, self.height() / 2
-        R = 47.0
-
-        # 录制中：一圈缓慢扩散的浅红，克制到几乎看不见
-        if self._recording:
-            grow = 2 + self._pulse * 9
-            p.setPen(QPen(theme.with_alpha(theme.DANGER, int(56 * (1 - self._pulse))), 1.6))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(QPointF(cx, cy), R + grow, R + grow)
-
-        # 底盘
-        p.setBrush(theme.qc(theme.INSET))
-        p.setPen(QPen(theme.qc(theme.LINE2), 1))
-        p.drawEllipse(QPointF(cx, cy), R, R)
-
-        # 核心：圆 → 圆角方，纯色不渐变
-        size = 40.0 - 10.0 * self._t
-        radius = 20.0 - 13.0 * self._t
-        core = QRectF(cx - size / 2, cy - size / 2, size, size)
-        p.setPen(Qt.NoPen)
-        p.setBrush(theme.qc(theme.DANGER))
-        p.drawRoundedRect(core, radius, radius)
 
 
 # ----------------------------------------------------------------------------
@@ -997,20 +836,30 @@ class Stat(QWidget):
     def __init__(self, value: str, caption: str, color: str | None = None, parent=None):
         super().__init__(parent)
         color = color or theme.TEXT          # 默认值必须在构造时取，不能写在签名里
+        self._color = color
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(2)
         self.num = QLabel(value)
-        self.num.setStyleSheet(
-            f"color:{color}; font-family:{theme.DISPLAY}; font-size:24px; font-weight:500;"
-        )
+        self.num.setFixedHeight(30)
+        self.num.setAlignment(Qt.AlignLeft | Qt.AlignBottom)
+        self._style_num(value)
         cap = QLabel(caption)
-        cap.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
+        cap.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
         v.addWidget(self.num)
         v.addWidget(cap)
 
+    def _style_num(self, text: str) -> None:
+        # 中文程序名走雅黑 UI；纯数字/单位走 Bahnschrift，避免 Bahnschrift 的中文回退成衬线字。
+        cjk = any("\u4e00" <= ch <= "\u9fff" for ch in str(text))
+        family, size = (theme.FONT, 18) if cjk else (theme.NUM, 22)
+        self.num.setStyleSheet(
+            f"color:{self._color}; font-family:{family}; font-size:{size}px; font-weight:600;"
+        )
+
     def set_value(self, text: str) -> None:
         self.num.setText(text)
+        self._style_num(text)
 
 
 class PresetRow(QFrame):
@@ -1293,24 +1142,70 @@ class LineTabs(QWidget):
             )
             self._group.addButton(b, i)
             b.clicked.connect(lambda _c=False, idx=i: self.changed.emit(idx))
-            b.toggled.connect(lambda _on: self.update())
+            b.toggled.connect(self._on_tab_toggled)
             h.addWidget(b)
             self._buttons.append(b)
         h.addStretch(1)
+        self._ind_rect = QRectF()
+        self._ind_from = QRectF()
+        self._ind_to = QRectF()
+        self._ind_anim = QVariantAnimation(self)
+        self._ind_anim.setDuration(180)
+        self._ind_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._ind_anim.valueChanged.connect(self._on_ind_value)
+
+    def _target_rect(self) -> QRectF:
+        for b in getattr(self, "_buttons", []):
+            if b.isChecked() and b.isVisible():
+                r = b.geometry()
+                return QRectF(r.x() + 2, self.height() - 3, max(0.0, r.width() - 4.0), 2.5)
+        return QRectF()
+
+    def _on_tab_toggled(self, on: bool) -> None:
+        if not on:
+            return
+        target = self._target_rect()
+        if target.isEmpty():
+            return
+        if self._ind_rect.isEmpty():
+            self._ind_rect = QRectF(target)
+            self.update()
+            return
+        self._ind_from = QRectF(self._ind_rect)
+        self._ind_to = QRectF(target)
+        self._ind_anim.stop()
+        self._ind_anim.setStartValue(0.0)
+        self._ind_anim.setEndValue(1.0)
+        self._ind_anim.start()
+
+    def _on_ind_value(self, v) -> None:
+        t = float(v)
+        a, b = self._ind_from, self._ind_to
+        self._ind_rect = QRectF(
+            a.x() + (b.x() - a.x()) * t,
+            a.y() + (b.y() - a.y()) * t,
+            a.width() + (b.width() - a.width()) * t,
+            a.height() + (b.height() - a.height()) * t,
+        )
+        self.update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._ind_rect = self._target_rect()
+        self.update()
 
     def paintEvent(self, e):
-        """一条贯穿全宽的 1px 规则线 + 选中页签的 2px 墨色短线。"""
+        """一条贯穿全宽的 1px 规则线 + 选中页签的信号色短线。"""
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         y = self.height() - 1
         p.setPen(QPen(theme.qc(theme.LINE), 1))
         p.drawLine(0, y, self.width(), y)
-        for b in getattr(self, "_buttons", []):
-            if b.isChecked() and b.isVisible():
-                r = b.geometry()
-                p.setPen(Qt.NoPen)
-                p.setBrush(theme.qc(theme.TEXT))
-                p.drawRoundedRect(QRectF(r.x() + 2, y - 2, r.width() - 4, 2.5), 1.2, 1.2)
+        rect = self._ind_rect if not self._ind_rect.isEmpty() else self._target_rect()
+        if not rect.isEmpty():
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.qc(theme.ACCENT))
+            p.drawRoundedRect(rect, 1.25, 1.25)
         p.end()
 
     def index(self) -> int:

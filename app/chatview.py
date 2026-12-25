@@ -24,13 +24,12 @@ from __future__ import annotations
 import html
 import re
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextOption
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QLayout,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -93,7 +92,7 @@ def _code_block_html(code: str) -> str:
         f"style='background-color:{theme.INSET}; margin:6px 0 10px 0;'>"
         f"<tr><td style='white-space:pre-wrap; color:{theme.TEXT2}; "
         f"border:1px solid {theme.LINE};'>"
-        f'<span style="font-family:{theme.MONO}; font-size:11.5px;">'
+        f'<span style="font-family:{theme.MONO}; font-size:11px;">'
         f"{lines}</span></td></tr></table>"
     )
 
@@ -268,7 +267,7 @@ class ChatAvatar(QWidget):
         accent = theme.qc(theme.ACCENT)
         p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 90))
         p.setPen(Qt.NoPen)
-        radius = self._size / 2.4
+        radius = 3.0
         p.drawRoundedRect(rect, radius, radius)
         p.setPen(theme.qc(theme.ACCENT))
         f = p.font()
@@ -308,7 +307,7 @@ class ChatBubble(QWidget):
         row.setSpacing(10)
 
         if role == "user":
-            # 用户消息：右对齐圆角气泡
+            # 用户消息：右对齐指令块，左侧 2px 信号线，不用聊天软件胶囊气泡
             row.addStretch(1)
             bubble = QLabel()
             bubble.setWordWrap(True)
@@ -318,9 +317,9 @@ class ChatBubble(QWidget):
             bubble.setMaximumWidth(560)
             bubble.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
             bubble.setStyleSheet(
-                f"background:{theme.TEXT}; color:{theme.BG};"
-                "border-radius:16px; border-bottom-right-radius:6px;"
-                "padding:11px 15px; font-size:14px;"
+                f"background:{theme.CARD2}; color:{theme.TEXT};"
+                f"border:1px solid {theme.LINE2}; border-left:2px solid {theme.ACCENT};"
+                "border-radius:8px; padding:10px 14px; font-size:13px;"
             )
             row.addWidget(bubble, 0)
             return
@@ -408,7 +407,7 @@ class ChatBubble(QWidget):
             expand_btn.setStyleSheet(
                 f"QPushButton{{background:transparent; border:none;"
                 f"color:{theme.TEXT2}; font-size:12px; text-align:left;"
-                "padding:2px 6px; border-radius:7px;}"
+                "padding:2px 6px; border-radius:8px;}"
                 f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
             )
             def _expand(_c=False, b=body, full="".join(full_parts), btn=expand_btn):
@@ -516,7 +515,7 @@ class ChatBubble(QWidget):
         box = QWidget()
         box.setStyleSheet(
             f"QWidget{{background:{theme.INSET};"
-            f"border:1px solid {theme.LINE}; border-radius:10px;}}")
+            f"border:1px solid {theme.LINE}; border-radius:8px;}}")
         dv = QVBoxLayout(box)
         dv.setContentsMargins(10, 6, 10, 6)
         dv.setSpacing(4)
@@ -639,7 +638,7 @@ class ChatConfirmCard(QWidget):
         self._body = QFrame()
         self._body.setStyleSheet(
             f"QFrame{{background:{theme.CARD2}; border:1px solid {theme.LINE};"
-            f"border-radius:12px;}}")
+            f"border-radius:4px;}}")
         b = QVBoxLayout(self._body)
         b.setContentsMargins(12, 10, 12, 10)
         b.setSpacing(6)
@@ -907,7 +906,7 @@ class ThinkingBubble(QWidget):
         # 否则亮壁纸上「正在生成…」这行字直接飘在画面上。
         col.setStyleSheet(
             f"QWidget#AIBubble{{background:{theme.soft(theme.CARD, 236)};"
-            f"border:1px solid {theme.LINE}; border-radius:14px;"
+            f"border:1px solid {theme.LINE}; border-radius:4px;"
             f"border-top-left-radius:5px;}}"
         )
         v = QVBoxLayout(col)
@@ -954,7 +953,7 @@ class ThinkingBubble(QWidget):
         self._reason_box = QWidget()
         self._reason_box.setStyleSheet(
             f"QWidget{{background:{theme.INSET};"
-            f"border:1px solid {theme.LINE}; border-radius:10px;}}")
+            f"border:1px solid {theme.LINE}; border-radius:8px;}}")
         rb = QVBoxLayout(self._reason_box)
         rb.setContentsMargins(10, 6, 10, 6)
         rb.setSpacing(4)
@@ -1386,7 +1385,7 @@ class ChatStream(QScrollArea):
             b.setFixedHeight(32)
             b.setStyleSheet(
                 f"QPushButton{{background:{theme.CARD}; color:{theme.TEXT2};"
-                f"border:1px solid {theme.LINE}; border-radius:16px;"
+                f"border:1px solid {theme.LINE}; border-radius:4px;"
                 "padding:0 14px; font-size:12px;}"
                 f"QPushButton:hover{{background:{theme.INSET}; color:{theme.TEXT};"
                 f"border-color:{theme.LINE2};}}"
@@ -1586,7 +1585,8 @@ class ChatComposer(QWidget):
         # 占位提示不能用 QPlainTextEdit 自带的 placeholderText：
         # 中文输入法组合期间文档还是空的，原生占位会和正在输入的拼音重叠，
         # 用户看到的就是「今天帮你…」被压在输入文字下面。
-        # 改成独立浮层 + 透明度动画：一开始输入（含 IME 预编辑）就淡出。
+        # 改成独立浮层直接显隐：不挂常驻透明度位图，中文笔画不发虚，
+        # 一开始输入（含 IME 预编辑）立即隐藏。
         self._editor_host = QWidget()
         self._editor_host.setStyleSheet("background:transparent;")
         host_lay = QHBoxLayout(self._editor_host)
@@ -1618,12 +1618,6 @@ class ChatComposer(QWidget):
         self._hint.setStyleSheet(
             f"color:{theme.TEXT3}; background:transparent; font-family:"
             + theme.FONT + "; font-size:14px; padding:0 2px;")
-        self._hint_effect = QGraphicsOpacityEffect(self._hint)
-        self._hint_effect.setOpacity(1.0)
-        self._hint.setGraphicsEffect(self._hint_effect)
-        self._hint_anim = QPropertyAnimation(self._hint_effect, b"opacity", self)
-        self._hint_anim.setDuration(220)
-        self._hint_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._hint_visible = True
         self.editor.installEventFilter(self)
         v.addWidget(self._editor_host)
@@ -1637,8 +1631,8 @@ class ChatComposer(QWidget):
         self.btn_context.setCursor(Qt.PointingHandCursor)
         self.btn_context.setToolTip(i18n.t("添加上下文：选择要操作的目标窗口"))
         self.btn_context.setStyleSheet(
-            f"QPushButton{{background:{theme.CARD}; color:{theme.TEXT2};"
-            f"border:1px solid {theme.LINE}; border-radius:10px; font-size:18px;"
+            f"QPushButton{{background:{theme.CARD2}; color:{theme.TEXT2};"
+            f"border:1px solid {theme.LINE2}; border-radius:8px; font-size:17px;"
             "padding:0 0 3px 0;}"
             f"QPushButton:hover{{color:{theme.TEXT}; background:{theme.HOVER};"
             f"border-color:{theme.LINE2};}}"
@@ -1661,26 +1655,20 @@ class ChatComposer(QWidget):
         self.btn_screen.setCursor(Qt.PointingHandCursor)
         self.btn_screen.setToolTip(i18n.t("把当前屏幕截图一起发给模型"))
         self.btn_screen.setStyleSheet(
-            f"QPushButton{{background:transparent; color:{theme.TEXT3};"
-            f"border:1px solid {theme.LINE}; border-radius:15px; padding:0 12px;"
+            f"QPushButton{{background:{theme.CARD2}; color:{theme.TEXT2};"
+            f"border:1px solid {theme.LINE}; border-radius:8px; padding:0 12px;"
             "font-size:12px;}"
             f"QPushButton:hover{{color:{theme.TEXT}; background:{theme.HOVER};}}"
-            f"QPushButton:checked{{background:{theme.TEXT};"
-            f"color:{theme.BG}; border-color:{theme.TEXT}; font-weight:600;}}"
+            f"QPushButton:checked{{background:{theme.ACCENT_SOFT};"
+            f"color:{theme.TEXT}; border-color:{theme.ACCENT}; font-weight:600;}}"
         )
         row.addWidget(self.btn_screen)
 
-        self.btn_send = QPushButton("↑")
-        self.btn_send.setFixedSize(36, 36)
+        self.btn_send = QPushButton(i18n.t("发送"))
+        self.btn_send.setFixedSize(58, 32)
         self.btn_send.setCursor(Qt.PointingHandCursor)
         self.btn_send.setToolTip(i18n.t("发送（Ctrl+回车）"))
-        self.btn_send.setStyleSheet(
-            f"QPushButton{{background:{theme.TEXT}; color:{theme.BG};"
-            "border:none; border-radius:18px; font-size:17px; font-weight:700;"
-            "padding:0 0 2px 0;}"
-            f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
-            f"QPushButton:disabled{{background:{theme.INSET}; color:{theme.TEXT3};}}"
-        )
+        self._apply_send_style()
         # 暂停按钮只在生成中出现；发送按钮在生成中变成「停止」
         self.btn_pause = QPushButton("暂停")
         self.btn_pause.setFixedSize(52, 30)
@@ -1688,7 +1676,7 @@ class ChatComposer(QWidget):
         self.btn_pause.setCursor(Qt.PointingHandCursor)
         self.btn_pause.setStyleSheet(
             f"QPushButton{{background:{theme.INSET}; color:{theme.TEXT2};"
-            f"border:1px solid {theme.LINE}; border-radius:15px; font-size:12px;}}"
+            f"border:1px solid {theme.LINE2}; border-radius:8px; font-size:12px;}}"
             f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
         )
         self.btn_pause.clicked.connect(self._on_pause)
@@ -1706,7 +1694,7 @@ class ChatComposer(QWidget):
         self.lb_usage.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.lb_usage.setStyleSheet(
             f"color:{theme.TEXT2}; font-size:11px; background:transparent;"
-            "letter-spacing:0.2px; padding:1px 2px 0 2px;")
+            "padding:1px 2px 0 2px;")
         # 英文的 This turn / Elapsed 比中文长得多，不换行会被右边直接裁掉
         self.lb_usage.setWordWrap(True)
         self.lb_usage.setMinimumWidth(0)
@@ -1772,14 +1760,11 @@ class ChatComposer(QWidget):
         self._position_hint()
 
     def _set_hint_visible(self, visible: bool) -> None:
-        """渐隐/渐显占位提示，避免输入瞬间文字叠在一起。"""
+        """直接显隐占位提示：输入法预编辑和文本变化都即时生效，不发虚。"""
         if self._hint_visible == bool(visible):
             return
         self._hint_visible = bool(visible)
-        self._hint_anim.stop()
-        self._hint_anim.setStartValue(self._hint_effect.opacity())
-        self._hint_anim.setEndValue(1.0 if visible else 0.0)
-        self._hint_anim.start()
+        self._hint.setVisible(bool(visible))
 
     def eventFilter(self, obj, event) -> bool:
         # 中文输入法组合期间文档还是空的，textChanged 不会触发；
@@ -1809,12 +1794,10 @@ class ChatComposer(QWidget):
     def _on_editor_changed(self) -> None:
         self._auto_grow()
         has_text = bool(self.editor.toPlainText())
-        # 已有文字（含程序回填的历史输入）时直接隐去占位：此时不需要过渡，
-        # 而且页面刚构建时启动的透明度动画可能一直卡在 1.0，文字会叠在一起。
+        # 已有文字（含程序回填的历史输入）时直接隐去占位，绝不与正文叠字。
         if has_text or self._ime_composing:
-            self._hint_anim.stop()
             self._hint_visible = False
-            self._hint_effect.setOpacity(0.0)
+            self._hint.setVisible(False)
         else:
             self._set_hint_visible(True)
 
@@ -1839,7 +1822,7 @@ class ChatComposer(QWidget):
         """给输入面板本身上色（不影响子控件）。"""
         self.setStyleSheet(
             f"QWidget#ChatComposer{{background:{theme.CARD2};"
-            f"border:1px solid {theme.LINE}; border-radius:18px;}}"
+            f"border:1px solid {theme.LINE2}; border-radius:4px;}}"
         )
     def text(self) -> str:
         return self.editor.toPlainText().strip()
@@ -1920,6 +1903,24 @@ class ChatComposer(QWidget):
             i18n.t("继续生成" if paused else "暂停生成"))
         self.pause_toggled.emit(paused)
 
+    def _apply_send_style(self) -> None:
+        """发送键：空闲为青柠主控面，生成中原位变成实心珊瑚停止键。"""
+        busy = bool(getattr(self, "_busy", False))
+        if busy:
+            bg = theme.DANGER
+            fg = "#1D0F0B" if QColor(bg).lightnessF() > 0.55 else "#FFFFFF"
+            edge = bg
+        else:
+            bg, fg, edge = theme.ACCENT, theme.ON_ACCENT, theme.ACCENT_D
+        hov = QColor(bg).lighter(112).name()
+        self.btn_send.setStyleSheet(
+            f"QPushButton{{background:{bg}; color:{fg}; border:1px solid {edge};"
+            "border-radius:8px; font-size:12px; font-weight:600; padding:0 10px;}"
+            f"QPushButton:hover{{background:{hov}; border-color:{hov};}}"
+            f"QPushButton:disabled{{background:{theme.INSET}; color:{theme.TEXT3};"
+            f"border-color:{theme.LINE};}}"
+        )
+
     def set_busy(self, busy: bool, paused: bool = False) -> None:
         """生成中：发送键变停止键，旁边出现暂停/继续键。"""
         self._busy = bool(busy)
@@ -1929,7 +1930,8 @@ class ChatComposer(QWidget):
         self.btn_pause.setToolTip(
             i18n.t("继续生成" if self._paused else "暂停生成"))
         self.btn_send.setEnabled(True)
-        self.btn_send.setText("■" if busy else "↑")
+        self._apply_send_style()
+        self.btn_send.setText(i18n.t("停止" if busy else "发送"))
         self.btn_send.setToolTip(i18n.t(
             "停止生成" if busy else "发送（Ctrl+回车）"))
 
@@ -1938,7 +1940,7 @@ class ChatComposer(QWidget):
         if getattr(self, "_busy", False):
             return
         self.btn_send.setEnabled(bool(on))
-        self.btn_send.setText("↑")
+        self.btn_send.setText(i18n.t("发送"))
         self.btn_send.setToolTip(
             i18n.t("发送（Ctrl+回车）") if on
             else i18n.t(f"暂不可发送：{i18n.t(reason)}"))

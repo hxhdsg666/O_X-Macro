@@ -49,7 +49,6 @@ TEXT = {
     "偏好": "Preferences", "本地工作台": "Local workspace",
     "节奏参数": "Pacing", "录制选项": "Recording options",
     "全选": "Select all", "全选 / 取消全选（只对当前筛选结果生效）": "Select / clear all in the current filter",
-    "钴蓝": "Cobalt", "松绿": "Pine", "玫粉": "Rose", "暖橙": "Apricot", "朱红": "Vermilion",
     # 侧栏这一行只有 176px 可用（标题 + 状态 + 拨动开关并排），
     # "Master Switch" 在 12px semibold 下约 82px，实测被压成
     # "Master Switc" 少了最后一个字母。这里用短词 Power，
@@ -80,7 +79,8 @@ TEXT = {
     "可以直接输入模型名，不必先保存配置":
         "Type a model name directly; no need to save first",
     "点「获取模型」或直接输入模型名": "Fetch models or type a model name",
-    "停止": "Stop", "暂停": "Pause", "继续": "Resume", "重置": "Reset",
+    "停止": "Stop", "发送": "Send", "暂停": "Pause", "继续": "Resume", "重置": "Reset",
+    "正在扫描本机 Wallpaper Engine…": "Scanning local Wallpaper Engine...",
     "复制": "Copy", "重试": "Retry", "恢复": "Restore", "刷新": "Refresh",
     "选择主色": "Choose Accent Color", "自定义…": "Custom…",
     "主色调": "Accent Color", "外观": "Appearance",
@@ -116,6 +116,7 @@ TEXT = {
     "留出挪开手的时间": "Time to move your hand away",
     "使用提示": "Tips", "开始点击": "Start Clicking",
     "触发与输出": "Trigger & Output", "触发键": "Trigger Key",
+    "触发": "Trigger",
     "触发方式": "Trigger Mode", "输出键": "Output Key",
     "按住时长": "Hold Duration", "坐标预设": "Coordinate Presets",
     "绑定": "Bind", "按一下切换": "Toggle on press",
@@ -215,6 +216,10 @@ TEXT = {
     '今天帮你做些什么？写一句想法，AI 会把它变成能直接回放的宏。': 'What can I do for you? Describe it and AI turns it into a replayable macro.',
     '今天帮你做些什么？@ 添加上下文，/ 调用技能与指令': 'What can I do? @ add context, / run a skill',
     '双击托盘图标恢复窗口': 'Double-click tray icon to restore',
+    '已最小化到托盘': 'Minimized to tray',
+    '双击托盘图标可恢复窗口': 'Double-click the tray icon to restore',
+    '点击即可完全退出': 'Click to quit completely',
+    '点击即可完全退出，结束整个程序': 'Click to quit completely and exit the app',
 
     # 全界面词条补全
     '0 = 不限制': '0 = unlimited',
@@ -392,10 +397,8 @@ TEXT = {
     '缓存命中': 'Cache Hit',
 
     # 主题名与选项
-    '暮云': 'Muyun',
-    '石墨': 'Graphite',
-    '松石': 'Jade',
-    '樱雾': 'Sakura',
+    '石墨': 'Graphite', '深海': 'Navy', '磷光': 'Phosphor', '赤陶': 'Terracotta',
+    '琥珀': 'Amber', '铝灰': 'Alloy', '蓝图': 'Blueprint', '军绿': 'Field', '岩灰': 'Slate',
     '初雪': 'Snow',
     '开键': 'Start Key',
     '切换': 'Toggle',
@@ -964,6 +967,18 @@ PHRASES = {
     "把当前设置存成 JSON": "Save current settings as JSON",
     "从 JSON 恢复设置": "Restore settings from JSON",
     "跟随主题默认色": "Follow theme color",
+    "信号青柠": "Signal Lime",
+    "仪表青": "Instrument Cyan",
+    "铜橙": "Copper",
+    "琥珀黄": "Amber Yellow",
+    "停止连点": "Stop Clicking",
+    "取消待命": "Cancel Arming",
+    "停止并保存": "Stop & Save",
+    "结束回放": "End Playback",
+    "只标记状态与主操作，其余保持中性色": "Marks state and primary action only; everything else stays neutral",
+    "正在加载界面组件": "Loading interface components",
+    "本机输入引擎就绪": "Local input engine ready",
+    "本地宏控制台": "LOCAL MACRO CONSOLE",
     "雾紫": "Mist Purple",
     "钢蓝": "Steel Blue",
     "松绿": "Pine Green",

@@ -2,11 +2,11 @@
 ; 由 packaging/build.py 调用：
 ;   ISCC.exe /DAppBuildDir=<onedir目录> /DAppOutputDir=<输出目录> O_X_Macro.iss
 ;
-; 外观沿用主程序「晨白」主题：暖纸背景 + 墨色品牌卡 + 钴蓝点缀；
+; 外观沿用主程序「精密操作台」：铝灰背景 + 石墨品牌卡 + 青柠标记；
 ; 需要 Inno Setup 6.7+（自定义向导背景图/配色）。
 
 #define MyAppName "O_X Macro"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "O_X"
 #define MyAppURL "https://github.com/hxhdsg666/O_X-Macro"
 #define MyAppExeName "O_X Macro.exe"
@@ -51,13 +51,13 @@ OutputDir={#AppOutputDir}
 OutputBaseFilename=O_X_Macro_Setup
 Compression=lzma2/max
 SolidCompression=yes
-; ---- 外观：暖纸 + 墨色品牌卡（Inno Setup 6.7+）----
+; ---- 外观：铝灰 + 石墨品牌卡（Inno Setup 6.7+）----
 WizardStyle=modern light
 WizardImageFile={#AppAssetsDir}\wizard.bmp
-WizardImageBackColor=#161616
+WizardImageBackColor=#1B1D1F
 WizardSmallImageFile={#AppAssetsDir}\wizard_small.bmp
-WizardSmallImageBackColor=#F5F4EF
-WizardBackColor=#F5F4EF
+WizardSmallImageBackColor=#E5E5E1
+WizardBackColor=#E5E5E1
 WizardBackImageFile={#AppAssetsDir}\wizard_back.png
 SetupIconFile={#AppAssetsDir}\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -128,8 +128,16 @@ begin
     Desc := 'Local macro studio - record, replay, auto-click and script with AI.' + #13#10#13#10 +
             'Installs to your user folder. No administrator rights needed.';
   end;
+  { 与主程序「精密操作台」统一字体：正文微软雅黑 UI，标题等线加粗 }
+  WizardForm.Font.Name := 'Microsoft YaHei UI';
+  WizardForm.WelcomeLabel1.Font.Name := 'DengXian';
+  WizardForm.WelcomeLabel1.Font.Style := [fsBold];
+  WizardForm.WelcomeLabel1.Font.Size := 16;
   WizardForm.WelcomeLabel1.Caption := Title;
+  WizardForm.WelcomeLabel2.Font.Name := 'Microsoft YaHei UI';
   WizardForm.WelcomeLabel2.Caption := Desc;
+  WizardForm.WelcomeLabel2.Top := WizardForm.WelcomeLabel1.Top +
+    WizardForm.WelcomeLabel1.Height + 12;
 end;
 
 { Write the wizard-selected language into a marker file, so the app can

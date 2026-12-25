@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""总开关：一个带闭合/断开动画的拨动开关。
+"""顶栏总开关：硬件式短行程拨动开关。
 
 视觉
-    轨道从灰（断开）渐变到主题色（闭合），滑块同时滑过去；
-    缓动带一点点回弹，手感像真的把开关"推"上去。
+    断开为深色方槽，闭合轨道变为青柠信号色；110ms 线性定位，无回弹。
 
 行为
     点击切换 -> toggled(bool)；状态由 core.power 持久化，
@@ -46,8 +45,8 @@ class PowerSwitch(QWidget):
         self._pos = 1.0 if self._on else 0.0
         self._hover = False
         self._anim = QPropertyAnimation(self, b"switch_pos", self)
-        self._anim.setDuration(190)
-        self._anim.setEasingCurve(QEasingCurve.OutBack)
+        self._anim.setDuration(110)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
     # -- 动画属性 --------------------------------------------------------
     # 注意：属性名不能叫 pos —— QWidget 自带一个 QPoint 类型的 pos，
@@ -116,36 +115,24 @@ class PowerSwitch(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         t = self._pos
 
-        # 轨道：断开时是纸槽，闭合时是墨色（深色主题自动反相成浅色）
+        # 轨道：胶囊形；断开深色槽，闭合青柠通电色
         off = QColor(theme.INSET)
         off.setAlpha(255)
         edge = QColor(theme.LINE2 if self._hover else theme.LINE)
-        on = QColor(theme.TEXT)
+        on = QColor(theme.ACCENT)
         track = _blend(off, on, t)
 
-        rect = QRectF(1.0, 3.0, self.width() - 2.0, self.height() - 6.0)
-        radius = rect.height() / 2.0
+        rect = QRectF(0.5, 3.5, self.width() - 1.0, self.height() - 7.0)
         p.setPen(QPen(_blend(edge, on, t), 1.0))
         p.setBrush(track)
-        p.drawRoundedRect(rect, radius, radius)
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
 
-        # 滑块：留 3px 边距，行程 = 宽 - 直径 - 6
-        d = rect.height() - 5.0
-        x = rect.left() + 2.5 + (rect.width() - d - 5.0) * t
+        d = rect.height() - 4.0
+        x = rect.left() + 2.0 + (rect.width() - d - 4.0) * t
         knob = QRectF(x, rect.center().y() - d / 2.0, d, d)
         p.setPen(Qt.NoPen)
-        k_off = QColor(theme.CARD if theme.IS_LIGHT else theme.TEXT3)
-        k_on = QColor(theme.BG)
+        k_off = QColor(theme.TEXT3)
+        k_on = QColor(theme.ON_ACCENT)
         p.setBrush(_blend(k_off, k_on, t))
         p.drawEllipse(knob)
-
-        # 中心小符号：闭合=实心点（通电），断开=短横（断开）
-        center = knob.center()
-        if t > 0.55:
-            p.setBrush(QColor(theme.TEXT))
-            p.drawEllipse(center, 2.2, 2.2)
-        else:
-            p.setPen(QPen(QColor(theme.TEXT3), 1.6))
-            p.drawLine(int(center.x() - 2.4), int(center.y()),
-                       int(center.x() + 2.4), int(center.y()))
         p.end()

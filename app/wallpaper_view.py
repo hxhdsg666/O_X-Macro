@@ -308,11 +308,13 @@ class WallpaperLayer(QWidget):
         壁纸是背景，不需要逐帧 60fps：默认封到 30fps，帧率上限有值时按
         上限取较大间隔。丢帧只丢绘制，解码仍由播放器自己管。
         """
-        if self._kind != "video" or not self.isVisible():
+        win = self.window()
+        if self._kind != "video" or not self.isVisible() or (win is not None and win.isMinimized()):
             return
         try:
             cap = max(0, int(self._cfg.get("fpsCap") or 0))
-            interval = max(1000 // cap if cap else 0, 33)
+            # 默认约 22fps：背景视频不需要 30fps 满帧转换，减轻 GUI 线程负担。
+            interval = max(1000 // cap if cap else 0, 45)
             now = self._elapsed.elapsed()
             if now - self._last_frame_ms < interval:
                 return

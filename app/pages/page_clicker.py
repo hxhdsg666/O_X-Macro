@@ -21,7 +21,7 @@ from ..core.keys import DEFAULT_OUTPUT, DEFAULT_TRIGGER, KeyBind
 from ..core.picker import NameCoordDialog, ScreenPicker
 from ..core.presets import PresetStore
 from ..widgets import (
-    Block, Card, ChipRow, NumberBox, PowerButton, Segmented, SliderRow, Stat, hline,
+    Block, Card, ChipRow, NumberBox, Segmented, SliderRow, Stat, hline,
 )
 from ._common import BindField, ResponsivePage, form_row, left_output_guard, ruled
 
@@ -275,7 +275,7 @@ class ClickerPage(ResponsivePage):
     # 左栏：节奏参数
     # ------------------------------------------------------------------
     def _build_hero(self) -> QWidget:
-        """顶部主卡：一眼看到「现在点没点」和「一键开始」——这一页的第一问题。"""
+        """顶部主控条：状态灯 + 摘要 + 唯一主控键（开始 / 停止同位切换）。"""
         card = Card("点击引擎", "未运行")
         self.card_left = card
         body = card.body()
@@ -284,20 +284,26 @@ class ClickerPage(ResponsivePage):
         hero = QWidget()
         hh = QHBoxLayout(hero)
         hh.setContentsMargins(0, 2, 0, 0)
-        hh.setSpacing(24)
-
-        self.power = PowerButton()
-        self.power.clicked.connect(self.toggle)
+        hh.setSpacing(20)
 
         info = QVBoxLayout()
         info.setContentsMargins(0, 0, 0, 0)
         info.setSpacing(0)
 
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(10)
+        self.state_led = QLabel()
+        self.state_led.setFixedSize(10, 10)
+        status_row.addWidget(self.state_led, 0, Qt.AlignVCenter)
         self.state_label = QLabel("已就绪")
         self.state_label.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:34px; font-weight:600; letter-spacing:0.5px;"
+            "font-size:22px; font-weight:600;"
         )
+        status_row.addWidget(self.state_label)
+        status_row.addStretch(1)
+
         self.hint_label = QLabel("")
         self.hint_label.setTextFormat(Qt.RichText)
         self.hint_label.setStyleSheet(f"font-size:13px; color:{theme.TEXT2};")
@@ -307,8 +313,8 @@ class ClickerPage(ResponsivePage):
         self.hint_label.setMinimumWidth(0)
 
         stats = QHBoxLayout()
-        stats.setContentsMargins(0, 14, 0, 0)
-        stats.setSpacing(34)
+        stats.setContentsMargins(0, 8, 0, 0)
+        stats.setSpacing(24)
         self.st_clicks = Stat("0", "已点击")
         self.st_rate = Stat("—", "实际频率")
         self.st_time = Stat("0.0s", "运行时长", theme.TEXT2)
@@ -316,36 +322,38 @@ class ClickerPage(ResponsivePage):
             stats.addWidget(s)
         stats.addStretch(1)
 
-        info.addWidget(self.state_label)
+        info.addLayout(status_row)
+        info.addSpacing(4)
         info.addWidget(self.hint_label)
         info.addLayout(stats)
 
         acts = QVBoxLayout()
         acts.setContentsMargins(0, 0, 0, 0)
-        acts.setSpacing(8)
-        acts.addWidget(QWidget(), 1)
+        acts.setSpacing(6)
+        acts.addStretch(1)
 
         self.btn_start = QPushButton("开始连点")
         self.btn_start.setProperty("variant", "primary")
         self.btn_start.setCursor(Qt.PointingHandCursor)
-        self.btn_start.setFixedHeight(46)
-        self.btn_start.setMinimumWidth(152)
-        self.btn_start.clicked.connect(self.start)
-
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.setProperty("variant", "danger")
-        self.btn_stop.setCursor(Qt.PointingHandCursor)
-        self.btn_stop.setFixedHeight(40)
-        self.btn_stop.setMinimumWidth(152)
-        self.btn_stop.clicked.connect(self.stop)
+        self.btn_start.setFixedHeight(40)
+        self.btn_start.setFixedWidth(172)
+        self.btn_start.clicked.connect(self.toggle)
+        self.btn_note = QLabel("")
+        self.btn_note.setAlignment(Qt.AlignCenter)
+        self.btn_note.setStyleSheet(
+            f"color:{theme.TEXT3}; font-family:{theme.MONO}; font-size:11px;"
+            "background:transparent; border:none;"
+        )
+        self.btn_note.setText(f"{i18n.t('触发')} {self._trigger.label}")
 
         acts.addWidget(self.btn_start)
-        acts.addWidget(self.btn_stop)
+        acts.addWidget(self.btn_note)
+        acts.addStretch(1)
 
-        hh.addWidget(self.power)
         hh.addLayout(info, 1)
         hh.addLayout(acts)
         body.addWidget(hero)
+        self._set_state("已就绪", False)
         return card
 
     def resizeEvent(self, e):
@@ -443,28 +451,6 @@ class ClickerPage(ResponsivePage):
     def _sync_quick(self, ms: float) -> None:
         for b in self.quick._group.buttons():
             b.setChecked(abs(float(b.text()) - float(ms)) < 0.0001)
-
-    def _build_actions(self) -> QWidget:
-        box = QWidget()
-        h = QHBoxLayout(box)
-        h.setContentsMargins(0, 10, 0, 0)
-        h.setSpacing(8)
-
-        self.btn_start = QPushButton("开始连点")
-        self.btn_start.setProperty("variant", "primary")
-        self.btn_start.setCursor(Qt.PointingHandCursor)
-        self.btn_start.setFixedHeight(40)
-        self.btn_start.clicked.connect(self.start)
-
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.setProperty("variant", "danger")
-        self.btn_stop.setCursor(Qt.PointingHandCursor)
-        self.btn_stop.setFixedHeight(40)
-        self.btn_stop.clicked.connect(self.stop)
-
-        h.addWidget(self.btn_start, 2)
-        h.addWidget(self.btn_stop, 1)
-        return box
 
     # ------------------------------------------------------------------
     # 右栏：触发 / 输出 / 预设
@@ -716,6 +702,10 @@ class ClickerPage(ResponsivePage):
     def _refresh_summary(self) -> None:
         if not hasattr(self, "rhythm_seg"):
             return
+        if hasattr(self, "btn_note"):
+            self.btn_note.setText(
+                f"{i18n.t('触发')} {self._trigger.label}  ·  Esc {i18n.t('急停')}"
+            )
         rhythm = i18n.t(RHYTHMS[self.rhythm_seg.index()][1])
         pos = i18n.t("固定坐标") if self.pos_seg.index() == 1 else i18n.t("跟随鼠标")
         if self.pos_seg.index() == 1 and self._active_preset is not None:
@@ -822,17 +812,25 @@ class ClickerPage(ResponsivePage):
         # 状态文案是运行时反复重设的，控件树兜底翻译赶不上，必须当场翻。
         self.state_label.setText(i18n.t(text))
         self.state_label.setStyleSheet(
-            f"color:{theme.ACCENT if running else theme.TEXT};"
-            f"font-family:{theme.DISPLAY}; font-size:34px; font-weight:600;"
-            "letter-spacing:0.5px;"
+            f"color:{theme.TEXT};"
+            f"font-family:{theme.DISPLAY}; font-size:22px; font-weight:600;"
         )
-        self.power.set_on(running)
+        self.state_led.setStyleSheet(
+            f"background:{theme.ACCENT if running else theme.TEXT3};"
+            "border-radius:2px; border:none;"
+        )
+        variant = "stop" if running else "primary"
+        self.btn_start.setText(i18n.t("停止连点" if running else "开始连点"))
+        if self.btn_start.property("variant") != variant:
+            self.btn_start.setProperty("variant", variant)
+            self.btn_start.style().unpolish(self.btn_start)
+            self.btn_start.style().polish(self.btn_start)
+        self.btn_start.setEnabled(True)
         self.card_left.set_sub(i18n.t("运行中" if running else "未运行"))
 
     def _on_engine_started(self) -> None:
         self._estop = False
         self._set_state("连点中…", True)
-        self.btn_start.setEnabled(False)
         self.engine_toggled.emit(True)
 
     def _on_engine_stopped(self) -> None:
@@ -841,7 +839,6 @@ class ClickerPage(ResponsivePage):
             self._set_state("已停止", False)
         else:
             self._set_state("已就绪", False)
-        self.btn_start.setEnabled(True)
         self.watcher.set_trigger_enabled(True)
         self.engine_toggled.emit(False)
 

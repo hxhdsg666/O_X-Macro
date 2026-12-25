@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """矢量小图标工厂：全部用 QPainter 现画，不依赖任何图片资源。"""
 from functools import lru_cache
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -380,3 +381,22 @@ def round_pixmap(path: str, size: int = 36, radius: int = 10) -> QPixmap:
                  (size - scaled.height()) // 2, scaled)
     p.end()
     return out
+
+
+@lru_cache(maxsize=1)
+def brand_icon() -> QIcon:
+    """应用 / 任务栏 / 托盘 / Alt-Tab 统一图标：用户的小胖孩子照片 logo。
+
+    一次生成多尺寸圆角位图放进 QIcon，Windows 在 16px 任务栏、32px 跳转列表、
+    48px 窗口小图标和 256px 大图标之间切换时都清晰，不会被退回成矢量图标。
+    """
+    path = Path(__file__).resolve().parent / "assets" / "brand" / "logo.jpg"
+    icon = QIcon()
+    if path.exists():
+        for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+            pm = round_pixmap(str(path), size, max(4, size // 4))
+            if not pm.isNull():
+                icon.addPixmap(pm)
+    if icon.isNull():
+        icon = make_icon("macro", "#B8E356", 64)
+    return icon

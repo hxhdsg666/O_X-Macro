@@ -661,6 +661,7 @@ class _ProbeThread(QObject):
 
     ok = Signal(object, str)            # 结果（模型列表或None）, 提示文字
     failed = Signal(str)
+    finished = Signal()
 
     def __init__(self, mode: str, cfg: dict, parent=None):
         super().__init__(parent)
@@ -688,12 +689,21 @@ class _ProbeThread(QObject):
 
     def run(self) -> None:
         try:
+            cur = ai.runtime(None, self._cfg)
+            args = (ai.base_url(cur), ai.protocol(cur), ai.api_key(cur))
+            common = {
+                "extra_headers": ai.extra_headers(cur),
+                "no_proxy": ai.no_proxy(cur),
+                "cancel": self._cancel,
+            }
             if self._mode == "models":
-                items = ai.fetch_models(self._cfg)
+                items = providers.fetch_models(
+                    *args, timeout=min(ai.timeout(cur), 20.0), **common)
                 if not self._cancel.is_set():
                     self.ok.emit(items, f"找到 {len(items)} 个可用模型，可直接选择")
             else:
-                reachable, ms, msg = ai.latency(self._cfg)
+                reachable, ms, msg = providers.probe_latency(
+                    *args, timeout=min(ai.timeout(cur), 12.0), **common)
                 if not self._cancel.is_set():
                     if reachable:
                         self.ok.emit(None, msg)
@@ -702,6 +712,8 @@ class _ProbeThread(QObject):
         except Exception as exc:            # noqa: BLE001
             if not self._cancel.is_set():
                 self.failed.emit(providers.friendly_error(exc))
+        finally:
+            self.finished.emit()
 
 
 class AIPage(QWidget):
@@ -865,16 +877,16 @@ class AIPage(QWidget):
         head.addWidget(self.lb_session_count)
         v.addLayout(head)
 
-        # 这一页的主操作：新建会话。墨色实底，不看颜色也知道点哪里。
+        # 新建会话：带细边框的次级按键，不抢主对话区主控键的视觉重量。
         self.btn_new_session = QPushButton("＋  " + i18n.t("新建会话"))
         self.btn_new_session.setCursor(Qt.PointingHandCursor)
-        self.btn_new_session.setFixedHeight(40)
+        self.btn_new_session.setFixedHeight(34)
         self.btn_new_session.setToolTip(i18n.t("新建独立会话（不删旧会话与脚本）"))
         self.btn_new_session.setStyleSheet(
-            f"QPushButton{{background:{theme.TEXT}; color:{theme.BG};"
-            "border:none; border-radius:12px;"
-            "font-size:13px; font-weight:600; text-align:left; padding-left:14px;}"
-            f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
+            f"QPushButton{{background:{theme.CARD2}; color:{theme.TEXT};"
+            f"border:1px solid {theme.LINE2}; border-radius:8px;"
+            "font-size:12px; font-weight:600; text-align:left; padding-left:12px;}"
+            f"QPushButton:hover{{border-color:{theme.ACCENT}; color:{theme.TEXT};}}"
         )
         self.btn_new_session.clicked.connect(self._new_session)
         v.addWidget(self.btn_new_session)
@@ -895,10 +907,10 @@ class AIPage(QWidget):
         self.lst_sessions.setStyleSheet(
             f"QListWidget{{background:transparent; color:{theme.TEXT2};"
             "border:none; font-size:12px; outline:none;}"
-            f"QListWidget::item{{height:36px; border-radius:10px; padding-left:10px;"
+            f"QListWidget::item{{height:32px; border-radius:8px; padding-left:10px;"
             "margin:1px 0;}"
             f"QListWidget::item:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
-            f"QListWidget::item:selected{{background:{theme.INSET}; color:{theme.TEXT};"
+            f"QListWidget::item:selected{{background:{theme.ACCENT_SOFT}; color:{theme.TEXT};"
             "font-weight:600;}"
         )
         self.lst_sessions.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -953,7 +965,12 @@ class AIPage(QWidget):
 
         # ---- 顶部标题栏：会话名在左，右侧放视图类操作 ----
         head = QWidget()
-        head.setFixedHeight(56)
+        head.setObjectName("ChatHead")
+        head.setAttribute(Qt.WA_StyledBackground, True)
+        head.setFixedHeight(46)
+        head.setStyleSheet(
+            f"QWidget#ChatHead{{background:{theme.CARD}; border-bottom:1px solid {theme.LINE};}}"
+        )
         hh = QHBoxLayout(head)
         hh.setContentsMargins(22, 10, 12, 8)
         hh.setSpacing(6)
@@ -965,7 +982,7 @@ class AIPage(QWidget):
         self.lb_chat_title = QLabel("新会话")
         self.lb_chat_title.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:17px; font-weight:600; background:transparent;"
+            "font-size:15px; font-weight:600; background:transparent;"
         )
         self.lb_chat_title.setMinimumWidth(120)
         self.lb_chat_title.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -984,7 +1001,7 @@ class AIPage(QWidget):
             b.setFixedSize(32, 32)
             b.setToolTip(i18n.t(tip))
             b.setStyleSheet(
-                f"QPushButton{{background:transparent; border:none; border-radius:10px;"
+                f"QPushButton{{background:transparent; border:none; border-radius:8px;"
                 "padding:0;}"
                 f"QPushButton:hover{{background:{theme.HOVER};}}"
             )
@@ -2070,6 +2087,7 @@ class AIPage(QWidget):
         t = _ProbeThread(mode, cfg)
         t.ok.connect(self._on_probe_ok)
         t.failed.connect(self._on_probe_failed)
+        t.finished.connect(self._on_probe_finished)
         self._probe = t
         self._set_cfg_msg(
             "正在获取模型…" if mode == "models" else "正在测试连接延迟…", "hint")
@@ -2133,6 +2151,13 @@ class AIPage(QWidget):
             return
         self._probe = None
         self._set_cfg_msg(err[:180], "error")
+        self._sync_ui()
+
+    def _on_probe_finished(self) -> None:
+        probe = self.sender()
+        if probe is not self._probe or not probe._cancel.is_set():
+            return
+        self._probe = None
         self._sync_ui()
 
     def _open_advanced(self) -> None:
@@ -3059,12 +3084,18 @@ class AIPage(QWidget):
     # 生成 / 保存
     # ------------------------------------------------------------------
     def _thread_cancel(self) -> None:
-        for attr in ("_thread", "_probe"):
-            t = getattr(self, attr, None)
-            if t is not None and t.isRunning():
+        t = self._thread
+        if t is not None:
+            if t.isRunning():
                 t.cancel()
-                t.wait(800)
-            setattr(self, attr, None)
+            if _ACTIVE_GENERATION.get("thread") is t:
+                _ACTIVE_GENERATION["thread"] = None
+            self._thread = None
+        probe = self._probe
+        if probe is not None:
+            if probe.isRunning():
+                probe.cancel()
+            self._probe = None
 
     def generate(self) -> None:
         idea = self.ed_idea.toPlainText().strip()
@@ -3265,6 +3296,8 @@ class AIPage(QWidget):
 
     def _on_delta(self, chunk: str) -> None:
         """流式增量写进执行过程卡；__RESET__ 表示网关回退，清掉半截文本。"""
+        if not self._is_current_generation():
+            return
         if chunk == "__RESET__":
             _ACTIVE_GENERATION["chunks"] = []
             stream = getattr(self, "chat_stream", None)
@@ -3286,6 +3319,8 @@ class AIPage(QWidget):
 
     def _on_reasoning(self, chunk: str) -> None:
         """模型的思考内容：实时上屏到可折叠块，同时攒着给最终气泡。"""
+        if not self._is_current_generation():
+            return
         if not str(chunk or "").strip():
             return
         buf = _ACTIVE_GENERATION.setdefault("reasoning", [])
@@ -3300,6 +3335,8 @@ class AIPage(QWidget):
 
     def _on_progress(self, kind: str, text: str) -> None:
         """步骤事件先落盘再上屏，重启/切页后仍能看到执行过程。"""
+        if not self._is_current_generation():
+            return
         _ACTIVE_GENERATION.setdefault("steps", []).append(str(text))
         stream = getattr(self, "chat_stream", None)
         if stream is not None:
@@ -3325,6 +3362,8 @@ class AIPage(QWidget):
 
     def _on_usage(self, info) -> None:
         """一次请求的用量：累计到会话，并刷新输入框下方那行统计。"""
+        if not self._is_current_generation():
+            return
         if not isinstance(info, dict):
             return
         try:
@@ -3410,6 +3449,8 @@ class AIPage(QWidget):
             t.resume()
 
     def _on_generation_paused(self) -> None:
+        if not self._is_current_generation():
+            return
         stream = getattr(self, "chat_stream", None)
         if stream is not None:
             stream.set_thinking_paused(True)
@@ -3417,6 +3458,8 @@ class AIPage(QWidget):
         self.composer.set_busy(True, True)
 
     def _on_generation_resumed(self) -> None:
+        if not self._is_current_generation():
+            return
         stream = getattr(self, "chat_stream", None)
         if stream is not None:
             stream.set_thinking_paused(False)
@@ -3434,6 +3477,8 @@ class AIPage(QWidget):
         self._set_status("已停止生成，这条消息仍保留在会话里", "hint")
 
     def _on_generation_cancelled(self) -> None:
+        if not self._is_current_generation():
+            return
         if self._session is not None:
             self._session = ai.append_session_log(
                 str(self._session["id"]), "turn/cancelled", "已取消"
@@ -3441,14 +3486,25 @@ class AIPage(QWidget):
 
     def _on_generation_finished(self) -> None:
         # done/failed 已先一步落盘；这里只负责解锁 UI。
+        if not self._is_current_generation():
+            return
+        t = self._thread
         self._thread = None
-        _ACTIVE_GENERATION["thread"] = None
+        if _ACTIVE_GENERATION.get("thread") is t:
+            _ACTIVE_GENERATION["thread"] = None
         self.composer.set_busy(False)
         self._sync_ui()
 
     def _on_failed(self, err: str) -> None:
+        if not self._is_current_generation():
+            return
+        self._fail_generation(err)
+
+    def _fail_generation(self, err: str) -> None:
+        t = self._thread
         self._thread = None
-        _ACTIVE_GENERATION["thread"] = None
+        if _ACTIVE_GENERATION.get("thread") is t:
+            _ACTIVE_GENERATION["thread"] = None
         message = f"**生成失败**\n\n{err}"
         stream = getattr(self, "chat_stream", None)
         if stream is not None:
@@ -3531,8 +3587,12 @@ class AIPage(QWidget):
 
     def _on_generated(self, text: str, info: dict, cfg: dict,
                       elapsed: str = "") -> None:
+        if not self._is_current_generation():
+            return
+        t = self._thread
         self._thread = None
-        _ACTIVE_GENERATION["thread"] = None
+        if _ACTIVE_GENERATION.get("thread") is t:
+            _ACTIVE_GENERATION["thread"] = None
         self._info = dict(info or {})
         stream = getattr(self, "chat_stream", None)
         if stream is not None:
@@ -3548,7 +3608,7 @@ class AIPage(QWidget):
             events = ai.validate_events(
                 text, self._info, getattr(self, "_last_allowed_kinds", None))
         except Exception as exc:            # noqa: BLE001
-            self._on_failed(str(exc))
+            self._fail_generation(str(exc))
             return
         self._events = events
         normalized = json.dumps(events, ensure_ascii=False, indent=2)
@@ -3788,6 +3848,11 @@ class AIPage(QWidget):
             " · 执行过程已恢复到对话流", "hint")
         self._sync_ui()
 
+    def _is_current_generation(self) -> bool:
+        t = self.sender()
+        return t is not None and t is self._thread and \
+            t is _ACTIVE_GENERATION.get("thread")
+
     def shutdown(self) -> None:
         if self._closed:
             return
@@ -3796,7 +3861,6 @@ class AIPage(QWidget):
         probe = getattr(self, "_probe", None)
         if probe is not None and probe.isRunning():
             probe.cancel()
-            probe.wait(500)
         self._probe = None
         self._thread = None
         for attr in ("cfg_dlg", "env_dlg", "result_dlg"):

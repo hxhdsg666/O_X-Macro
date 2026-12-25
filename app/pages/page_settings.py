@@ -80,7 +80,7 @@ class ThemeSwatch(QWidget):
         self._t = t
         self._selected = selected
         self._hover = False
-        self.setFixedHeight(58)
+        self.setFixedHeight(52)
         self.setMinimumWidth(78)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -105,31 +105,31 @@ class ThemeSwatch(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
 
-        # 底板：选中用墨色描边，不占用强调色；强调色只留在迷你预览的圆点里
+        # 底板用主题自身颜色；选中用当前主题的青柠细框，不做白底大圆环。
         p.setBrush(QColor(t.bg))
         if self._selected:
-            p.setPen(QPen(QColor(t.text), 1.6))
+            p.setPen(QPen(theme.qc(theme.ACCENT), 2.0))
         elif self._hover:
             p.setPen(QPen(theme.qc(t.text3), 1.2))
         else:
-            p.setPen(QPen(theme.qc(t.line2), 1))
-        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 14, 14)
+            p.setPen(QPen(theme.qc(t.line2), 1.0))
+        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 4, 4)
 
-        # 一张微型纸卡 + 一道墨线 + 一个强调色圆点，比两个彩点更像这个产品的界面
+        # 迷你面板预览：小方角色块 + 细条，跟操作台面板结构一致
         p.setPen(Qt.NoPen)
         p.setPen(QPen(theme.qc(t.line), 1))
         p.setBrush(QColor(t.card))
-        p.drawRoundedRect(QRectF(9.5, 7.5, w - 19, 20), 6, 6)
+        p.drawRoundedRect(QRectF(9.5, 7.5, w - 19, 17), 2, 2)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(t.accent))
-        p.drawEllipse(QPointF(19, 17.5), 3.2, 3.2)
+        p.drawRect(14, 13, 6, 6)
         line = QColor(t.text)
-        line.setAlpha(70)
+        line.setAlpha(80)
         p.setBrush(line)
-        p.drawRoundedRect(QRectF(27, 14, max(12, w - 54), 3), 1.5, 1.5)
-        line.setAlpha(34)
+        p.drawRect(25, 13, max(12, w - 52), 3)
+        line.setAlpha(38)
         p.setBrush(line)
-        p.drawRoundedRect(QRectF(27, 20, max(8, w - 68), 3), 1.5, 1.5)
+        p.drawRect(25, 19, max(8, w - 66), 2)
 
         # 名称
         f = QFont(theme.FONT.strip('"'))
@@ -140,17 +140,17 @@ class ThemeSwatch(QWidget):
         # 主题名是自绘文字，i18n 遍历控件树翻不到；英文直接用主题自带
         # 的 en 名（DAYLIGHT → Daylight），别指望词库里刚好有「晨白」。
         label = (str(t.en).title() if i18n.is_en() else t.name)
-        p.drawText(QRectF(11, 31, w - 38, 18),
+        p.drawText(QRectF(10, 27, w - 36, 18),
                    Qt.AlignLeft | Qt.AlignVCenter, label)
 
         # 选中勾
         if self._selected:
-            pen = QPen(QColor(t.text), 1.8)
+            pen = QPen(QColor(t.accent), 2.0)
             pen.setCapStyle(Qt.RoundCap)
             pen.setJoinStyle(Qt.RoundJoin)
             p.setPen(pen)
-            p.drawLine(QPointF(w - 22, 40), QPointF(w - 18, 44))
-            p.drawLine(QPointF(w - 18, 44), QPointF(w - 11, 35))
+            p.drawLine(QPointF(w - 23, 34), QPointF(w - 19, 38))
+            p.drawLine(QPointF(w - 19, 38), QPointF(w - 12, 30))
 
 
 class SettingsPage(QWidget):
@@ -196,8 +196,8 @@ class SettingsPage(QWidget):
         self.wallpaper_page = None
         self._wp_placeholder = QWidget()
         self.settings_stack.addWidget(self._wp_placeholder)
-        self._apply_runtime_narrow(self.width() < 840)
-        self._reflow_themes(9 if self.width() >= 820 else 5)
+        self._apply_runtime_narrow(self.width() < 900)
+        self._reflow_themes(9 if self.width() >= 900 else 5)
 
     # ------------------------------------------------------------------
     # 外观页：主题、强调色、语言
@@ -231,7 +231,7 @@ class SettingsPage(QWidget):
         pal_text.setSpacing(2)
         lb_pal = QLabel("主色调")
         lb_pal.setObjectName("FieldLabel")
-        pal_hint = QLabel("只用于状态、数据与焦点，其余保持墨色")
+        pal_hint = QLabel("只标记状态与主操作，其余保持中性色")
         pal_hint.setObjectName("FieldHint")
         pal_text.addWidget(lb_pal)
         pal_text.addWidget(pal_hint)
@@ -239,8 +239,8 @@ class SettingsPage(QWidget):
         palette.addSpacing(12)
         self._accent_dots: list[QPushButton] = []
         for color, tip in (
-            ("", "跟随主题默认色"), ("#2451D8", "钴蓝"), ("#1F7A55", "松绿"),
-            ("#B24A6C", "玫粉"), ("#E58B32", "暖橙"), ("#C23A30", "朱红"),
+            ("", "跟随主题默认色"), ("#B8E356", "信号青柠"), ("#5FB8D9", "仪表青"),
+            ("#E58A63", "铜橙"), ("#F0B24A", "琥珀黄"), ("#8FA6B2", "钢蓝"),
         ):
             b = QPushButton()
             b.setFixedSize(26, 26)
@@ -426,7 +426,7 @@ class SettingsPage(QWidget):
             self._set_runtime_narrow(bool(narrow))
             return
         # 展开阈值比折叠阈值晚 32px，避免在临界宽度来回抖动
-        target = (self.width() <= 872 or narrow) if prev else narrow
+        target = (self.width() <= 920 or narrow) if prev else narrow
         if target != prev:
             self._set_runtime_narrow(target)
 
@@ -757,25 +757,26 @@ class SettingsPage(QWidget):
         for b in getattr(self, "_accent_dots", []):
             value = str(b.property("accent") or "").lower()
             known.add(value)
-            color = value if value else theme.ACCENT
+            color = value if value else theme.INSET
+            edge = color if value else theme.LINE2
             b.setStyleSheet(
-                f"QPushButton{{background:{color}; border:2px solid transparent;"
-                "border-radius:13px; min-width:26px; min-height:26px;}"
-                f"QPushButton:hover{{border:2px solid {theme.TEXT3};}}"
+                f"QPushButton{{background:{color}; border:2px solid {edge};"
+                "border-radius:8px; min-width:26px; min-height:26px;}"
+                f"QPushButton:hover{{border:2px solid {theme.TEXT};}}"
             )
             if value == cur:
                 b.setStyleSheet(
                     f"QPushButton{{background:{color}; border:2px solid {theme.TEXT};"
-                    "border-radius:13px; min-width:26px; min-height:26px;}")
+                    "border-radius:8px; min-width:26px; min-height:26px;}")
         # 用户从系统调色盘选了一个自定义色：把「自定义…」描成选中态，
         # 否则预设圆点里没有任何一个是亮的，看不出当前主色在哪。
         pick = getattr(self, "_btn_pick", None)
         if pick is not None:
             custom = bool(cur) and cur not in known
             pick.setStyleSheet(
-                f"QPushButton{{background:{theme.INSET}; color:{theme.TEXT};"
-                f"border:1px solid {theme.TEXT if custom else 'transparent'};"
-                "border-radius:15px; font-size:12px; padding:0 12px;}"
+                f"QPushButton{{background:{theme.CARD2}; color:{theme.TEXT};"
+                f"border:1px solid {theme.ACCENT if custom else theme.LINE2};"
+                "border-radius:8px; font-size:12px; padding:0 12px;}"
                 f"QPushButton:hover{{background:{theme.HOVER};}}"
             )
 
@@ -788,8 +789,8 @@ class SettingsPage(QWidget):
     def resizeEvent(self, e):
         """窄窗口下改成上下单列；色卡也按宽度在 9 列 / 5 列之间重排。"""
         super().resizeEvent(e)
-        self._reflow_themes(9 if self.width() >= 820 else 5)
-        self._apply_runtime_narrow(self.width() < 840)
+        self._reflow_themes(9 if self.width() >= 900 else 5)
+        self._apply_runtime_narrow(self.width() < 900)
 
     def _reflow_themes(self, cols: int) -> None:
         """按可用宽度重排色卡：宽屏一行 9 个，窄屏 5×2，避免最右侧被裁掉。"""

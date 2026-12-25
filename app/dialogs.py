@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QTimer,
+    QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
 )
-from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -524,4 +524,123 @@ class Toast(QWidget):
         p.drawText(self.rect().adjusted(32, 0, -14, 0),
                    Qt.AlignVCenter | Qt.AlignLeft,
                    getattr(self, "_shown", self._text))
+        p.end()
+
+
+class TrayHint(QWidget):
+    """最小化到托盘后的自绘小窗：替代系统 Toast，不占任务栏、不抢焦点。
+
+    贴屏幕右下角。点正文恢复主窗；点红色 ✕ 直接完全退出（省去去托盘右键退出）；
+    9 秒无操作自动收起。
+    """
+
+    restore_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(self):
+        super().__init__(None)
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFixedSize(392, 86)
+        self.setCursor(Qt.PointingHandCursor)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(18, 12, 14, 12)
+        root.setSpacing(10)
+
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(3)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        self.dot = QLabel()
+        self.dot.setFixedSize(8, 8)
+        self.dot.setStyleSheet(
+            f"background:{theme.ACCENT}; border-radius:4px; border:none;")
+        self.title = QLabel("已最小化到托盘")
+        self.title.setStyleSheet(
+            f"color:{theme.TEXT}; font-size:13px; font-weight:600; background:transparent;")
+        self.title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        title_row.addWidget(self.dot)
+        title_row.addWidget(self.title)
+        title_row.addStretch(1)
+        self.body = QLabel("双击托盘图标可恢复窗口")
+        self.body.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:12px; background:transparent;")
+        self.body.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        left.addLayout(title_row)
+        left.addWidget(self.body)
+        left.addStretch(1)
+        root.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(3)
+        self.btn_quit = QPushButton("✕")
+        self.btn_quit.setFixedSize(36, 30)
+        self.btn_quit.setCursor(Qt.PointingHandCursor)
+        self.btn_quit.setFocusPolicy(Qt.NoFocus)
+        self.btn_quit.setStyleSheet(
+            f"QPushButton{{background:{theme.DANGER}; color:#FFFFFF;"
+            f"border:1px solid {theme.DANGER}; border-radius:8px;"
+            "font-size:15px; font-weight:700; padding:0;}"
+            "QPushButton:hover{background:#FF7B63; border-color:#FF7B63;}"
+            "QPushButton:pressed{background:#C94832; border-color:#C94832;}")
+        self.btn_quit.clicked.connect(self.quit_requested.emit)
+        self.cap = QLabel("点击即可完全退出")
+        self.cap.setAlignment(Qt.AlignCenter)
+        self.cap.setStyleSheet(
+            f"color:{theme.DANGER}; font-size:11px; font-weight:600; background:transparent;")
+        self.cap.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        right.addWidget(self.btn_quit, 0, Qt.AlignHCenter)
+        right.addWidget(self.cap)
+        root.addLayout(right)
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+
+    def popup(self) -> None:
+        """刷新中英文文案，定位到当前屏幕可用区域右下角并显示。"""
+        self.title.setText(i18n.t("已最小化到托盘"))
+        self.body.setText(i18n.t("双击托盘图标可恢复窗口"))
+        self.cap.setText(i18n.t("点击即可完全退出"))
+        self.btn_quit.setToolTip(i18n.t("点击即可完全退出，结束整个程序"))
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            self.move(geo.right() - self.width() - 17,
+                      geo.bottom() - self.height() - 17)
+        self.show()
+        self.raise_()
+        self._timer.start(9000)
+
+    def enterEvent(self, e):
+        self._timer.stop()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        if self.isVisible():
+            self._timer.start(9000)
+        super().leaveEvent(e)
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            e.accept()
+            self.restore_requested.emit()
+            return
+        super().mousePressEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(QPen(theme.qc(theme.LINE2), 1))
+        p.setBrush(QColor(theme.CARD))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
         p.end()

@@ -44,11 +44,7 @@ from app.main_window import MainWindow
 
 
 def _splash() -> QSplashScreen | None:
-    """启动加载页：构建主窗期间给用户即时反馈，构建完立即关闭。
-
-    已改用 app.boot.BootScreen 的刀光动画，这里保留函数只为
-    旧调用方兜底，不再使用。
-    """
+    """旧启动页占位（保留函数名给旧调用方兜底，不再使用）。"""
     return None
 
 
@@ -60,7 +56,8 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
-    app.setApplicationDisplayName(__app_name__)
+    # 窗口标题与任务栏悬停都只显示短名 O_X；完整名称仍保留在 applicationName 中
+    app.setApplicationDisplayName("O_X")
     app.setApplicationVersion(__version__)
 
     theme.resolve_fonts()
@@ -70,7 +67,7 @@ def main() -> int:
     theme.set_custom_accent(str(config.get("accent") or ""))
     # 不再对 QApplication 设全局样式表：那会遍历所有控件重算样式，
     # 实测启动要 1~4 秒；主窗自己 setStyleSheet 效果一致且只算一次。
-    app.setWindowIcon(icons.make_icon("macro", theme.ACCENT, 64))
+    app.setWindowIcon(icons.brand_icon())
 
     # ---- 启动动画层：先盖住屏幕，主窗口在它下面构建 ----
     boot = BootScreen()
@@ -79,8 +76,8 @@ def main() -> int:
     def _build() -> None:
         """主窗口构建 + 首屏渲染放在一起，构建完通知动画层收尾。"""
         win = MainWindow()
-        # 动画层要抓真实窗口的画面做「劈开后露出的程序」，
-        # 所以必须把窗口交给它 —— 否则裂缝里透出的是桌面。
+        win.setWindowIcon(icons.brand_icon())
+        # 启动层只记录主窗引用，不抓屏也不隐藏窗口内容
         boot.set_target(win)
         # 首屏真正画出来的那一刻再收尾动画，抓到的画面才不是空白
         win.first_ready.connect(lambda: QTimer.singleShot(0, boot.mark_ready))

@@ -33,7 +33,7 @@ from ..core.winput import WindowInfo, foreground_window, resolve_target, window_
 from ..dialogs import Toast, WindowPicker
 from ..overlay import RecordHud
 from ..widgets import (
-    Block, Card, NumberBox, ProgressLine, RecordButton, Segmented, SliderRow, Stat,
+    Block, Card, NumberBox, ProgressLine, Segmented, SliderRow, Stat,
     ToggleChips, hline, icon_badge,
 )
 from ._common import BindField, ResponsivePage, form_row, ruled, switch_row
@@ -223,7 +223,7 @@ class MacroPage(ResponsivePage):
     # 左栏：录制
     # ==================================================================
     def _build_record_hero(self) -> QWidget:
-        """顶部主卡：当前状态 + 一键录制；这是这一页最先要回答的问题。"""
+        """顶部主控条：状态灯 + 摘要 + 唯一主控键（开始 / 取消 / 停止同位切换）。"""
         card = Card("录制", "未选择目标")
         self.record_card = card
         body = card.body()
@@ -232,20 +232,26 @@ class MacroPage(ResponsivePage):
         hero = QWidget()
         h = QHBoxLayout(hero)
         h.setContentsMargins(0, 2, 0, 0)
-        h.setSpacing(24)
-
-        self.rec_btn = RecordButton()
-        self.rec_btn.toggled.connect(lambda _on: self.toggle_record())
+        h.setSpacing(20)
 
         info = QVBoxLayout()
         info.setContentsMargins(0, 0, 0, 0)
         info.setSpacing(0)
 
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(10)
+        self.state_led = QLabel()
+        self.state_led.setFixedSize(10, 10)
+        status_row.addWidget(self.state_led, 0, Qt.AlignVCenter)
         self.state_label = QLabel("已就绪")
         self.state_label.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:34px; font-weight:600; letter-spacing:0.5px;"
+            "font-size:22px; font-weight:600;"
         )
+        status_row.addWidget(self.state_label)
+        status_row.addStretch(1)
+
         self.hint_label = QLabel("")
         self.hint_label.setTextFormat(Qt.RichText)
         self.hint_label.setWordWrap(True)
@@ -257,8 +263,8 @@ class MacroPage(ResponsivePage):
         self.hint_label.setStyleSheet(f"font-size:13px; color:{theme.TEXT2};")
 
         stats = QHBoxLayout()
-        stats.setContentsMargins(0, 12, 0, 0)
-        stats.setSpacing(34)
+        stats.setContentsMargins(0, 8, 0, 0)
+        stats.setSpacing(24)
         self.st_events = Stat("0", "事件")
         self.st_time = Stat("0.0s", "时长")
         self.st_target = Stat("—", "程序", theme.TEXT2)
@@ -266,37 +272,37 @@ class MacroPage(ResponsivePage):
             stats.addWidget(s)
         stats.addStretch(1)
 
-        info.addWidget(self.state_label)
+        info.addLayout(status_row)
+        info.addSpacing(4)
         info.addWidget(self.hint_label)
         info.addLayout(stats)
 
         acts = QVBoxLayout()
         acts.setContentsMargins(0, 0, 0, 0)
-        acts.setSpacing(8)
-        acts.addWidget(QWidget(), 1)
+        acts.setSpacing(6)
+        acts.addStretch(1)
 
         self.btn_record = QPushButton("开始录制")
         self.btn_record.setProperty("variant", "primary")
         self.btn_record.setCursor(Qt.PointingHandCursor)
-        self.btn_record.setFixedHeight(46)
-        self.btn_record.setMinimumWidth(152)
-        self.btn_record.clicked.connect(self.toggle_record)
-
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.setProperty("variant", "danger")
-        self.btn_stop.setCursor(Qt.PointingHandCursor)
-        self.btn_stop.setFixedHeight(40)
-        self.btn_stop.setMinimumWidth(152)
-        self.btn_stop.setEnabled(False)
-        self.btn_stop.clicked.connect(self.stop_all)
+        self.btn_record.setFixedHeight(40)
+        self.btn_record.setFixedWidth(172)
+        self.btn_record.clicked.connect(self._on_primary_action)
+        self.btn_note = QLabel("")
+        self.btn_note.setAlignment(Qt.AlignCenter)
+        self.btn_note.setStyleSheet(
+            f"color:{theme.TEXT3}; font-family:{theme.MONO}; font-size:11px;"
+            "background:transparent; border:none;"
+        )
 
         acts.addWidget(self.btn_record)
-        acts.addWidget(self.btn_stop)
+        acts.addWidget(self.btn_note)
+        acts.addStretch(1)
 
-        h.addWidget(self.rec_btn)
         h.addLayout(info, 1)
         h.addLayout(acts)
         body.addWidget(hero)
+        self._set_state_text("已就绪", theme.TEXT)
         return card
 
     def resizeEvent(self, e):
@@ -1177,8 +1183,12 @@ class MacroPage(ResponsivePage):
     def _set_state_text(self, text: str, color: str) -> None:
         self.state_label.setText(i18n.t(text))
         self.state_label.setStyleSheet(
-            f"color:{color}; font-family:{theme.DISPLAY};"
-            "font-size:34px; font-weight:600; letter-spacing:0.5px;"
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
+            "font-size:22px; font-weight:600;"
+        )
+        self.state_led.setStyleSheet(
+            f"background:{theme.DANGER if color == theme.DANGER else theme.ACCENT};"
+            "border-radius:2px; border:none;"
         )
 
     def _set_hint(self, text: str, error: bool = False, accent: bool = False) -> None:
@@ -1220,9 +1230,22 @@ class MacroPage(ResponsivePage):
 
     def _sync_ui(self) -> None:
         s = self._state
-        self.btn_record.setEnabled(s in ("idle", "armed"))
-        self.btn_record.setText(i18n.t("正在等待录制键…" if s == "armed" else "开始录制"))
-        self.btn_stop.setEnabled(s != "idle")
+        labels = {
+            "idle": ("开始录制", "primary"),
+            "armed": ("取消待命", "ghost"),
+            "recording": ("停止并保存", "stop"),
+            "playing": ("停止回放", "stop"),
+            "paused": ("结束回放", "stop"),
+        }
+        text, variant = labels.get(s, ("开始录制", "primary"))
+        self.btn_record.setText(i18n.t(text))
+        if self.btn_record.property("variant") != variant:
+            self.btn_record.setProperty("variant", variant)
+            self.btn_record.style().unpolish(self.btn_record)
+            self.btn_record.style().polish(self.btn_record)
+        self.btn_record.setEnabled(True)
+        if hasattr(self, "btn_note") and hasattr(self, "rec_bind"):
+            self.btn_note.setText(f"{i18n.t('录制')} {self.rec_bind.bind().label}")
         self.btn_play.setEnabled(s in ("playing", "paused") or
                                  (s == "idle" and self._macro is not None))
         if s == "playing":
@@ -1233,9 +1256,15 @@ class MacroPage(ResponsivePage):
             self.btn_play.setText(i18n.t("先选一个脚本"))   # 禁用态也把原因写清楚
         else:
             self.btn_play.setText(i18n.t("开始回放"))
-        self.rec_btn.set_recording(s in ("armed", "recording"), emit=False)
         # 录制 / 回放期间屏蔽脚本热键，避免自己触发自己
         self.macro_watcher.set_enabled(s == "idle")
+
+    def _on_primary_action(self) -> None:
+        """主控键按当前状态执行唯一动作：空闲开始流程，其余一律停止/取消。"""
+        if self._state == "idle":
+            self.toggle_record()
+        else:
+            self.stop_all()
 
     def _toast_msg(self, text: str, kind: str = "ok") -> None:
         text = i18n.t(text)
@@ -1327,12 +1356,11 @@ class MacroPage(ResponsivePage):
                     self._sync_target_row()
                     self._toast_msg(f"目标：{self._target.process or self._target.title}")
                 elif not self.choose_target():
-                    # 大圆录制键在点击时已经翻成「录制中」的样子，取消后要拨回来
                     self._sync_ui()
                     return
             self.arm()
         else:
-            self._sync_ui()          # 大圆按钮可能已被点亮，回放中要复位
+            self._sync_ui()
             self._set_hint("正在回放，先按停止", error=True)
 
     def arm(self) -> None:

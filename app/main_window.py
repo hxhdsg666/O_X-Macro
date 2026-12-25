@@ -24,7 +24,7 @@ from . import __release_name__, __version__, config, i18n, icons, theme
 from .core import backup, feedback, hotkeys, power, qtguard, unified
 from .core import wallpaper as wallpaper_core
 from .core.recorder import BindWatcher
-from .dialogs import Toast
+from .dialogs import Toast, TrayHint
 from .wallpaper_view import WallpaperLayer
 from .pages._common import mono
 from .pages.page_ai import AIPage
@@ -63,7 +63,7 @@ def chat_veil_alpha(veil) -> int:
 
 
 class MainWindow(QWidget):
-    TITLE = f"O_X宏 · 多功能宏 v{__version__}"
+    TITLE = "O_X"
 
     # 首屏真正画出来时发一次：启动动画层靠它决定何时开始劈砍收尾
     first_ready = Signal()
@@ -74,6 +74,7 @@ class MainWindow(QWidget):
         # 直接缓存成布尔，别每次都穿到 config.get / i18n.language。
         self._en = i18n.is_en()
         self.setWindowTitle(self.TITLE)
+        self.setWindowIcon(icons.brand_icon())
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         if config.get("on_top", False):
             self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
@@ -106,6 +107,7 @@ class MainWindow(QWidget):
         # 真正退出的意图标记：托盘「退出」会先置 True 再 close()。
         # 否则 closeEvent 会把每一次关闭都当成「收进托盘」，进程永远退不掉。
         self._quitting = False
+        self._tray_hint = None
 
         # 壁纸层：直接挂在 MainWindow 上而不是 Root 里，这样换肤重建
         # Root / 各页面时它不会被销毁，播放状态也不中断。
@@ -189,12 +191,7 @@ class MainWindow(QWidget):
         self._tray_menu = None
         self._lang_group = None
         try:
-            # 优先用用户指定的品牌图片；缺文件时退回矢量图标
-            brand = Path(__file__).resolve().parent / "assets" / "brand" / "logo.jpg"
-            if brand.exists():
-                icon = QIcon(icons.round_pixmap(str(brand), 64, 14))
-            else:
-                icon = icons.make_icon("macro", theme.ACCENT, 64)
+            icon = icons.brand_icon()
             self.tray = QSystemTrayIcon(icon, self)
             self._rebuild_tray_menu()
             self.tray.activated.connect(self._on_tray_activated)
@@ -267,9 +264,7 @@ class MainWindow(QWidget):
             f"QMenu::right-arrow{{width:8px; height:8px;"
             f" margin-right:8px;}}")
         self.tray.setContextMenu(menu)
-        self.tray.setToolTip(
-            f"{self.TITLE} · " + ("double-click to restore" if en
-                                  else "双击恢复"))
+        self.tray.setToolTip(self.TITLE)
 
     def _toggle_power_from_tray(self) -> None:
         """托盘里点总开关：走和侧栏开关同一条路径，行为完全一致。
@@ -304,6 +299,9 @@ class MainWindow(QWidget):
             self._restore_from_tray()
 
     def _restore_from_tray(self) -> None:
+        hint = getattr(self, "_tray_hint", None)
+        if hint is not None:
+            hint.hide()
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -312,6 +310,9 @@ class MainWindow(QWidget):
     def _quit_from_tray(self) -> None:
         # 显式退出：先置标记，closeEvent 才不会又把它收进托盘。
         self._quitting = True
+        hint = getattr(self, "_tray_hint", None)
+        if hint is not None:
+            hint.hide()
         if self.tray is not None:
             self.tray.hide()
         self.close()
@@ -332,14 +333,17 @@ class MainWindow(QWidget):
             return
         self.tray.show()
         self.hide()
-        # 直接最小化时任务栏没有可见窗口，给一条气泡提示告诉用户去哪找
-        if i18n.is_en():
-            self._tray_notify("Minimized to tray",
-                              "Double-click the tray icon to restore; "
-                              "right-click to quit.")
-        else:
-            self._tray_notify("已最小化到托盘",
-                              "双击托盘图标恢复窗口；右键可退出。")
+        # 自绘小窗代替系统 Toast：说明去哪恢复，并给一个红叉直接完全退出
+        self._show_tray_hint()
+
+    def _show_tray_hint(self) -> None:
+        hint = getattr(self, "_tray_hint", None)
+        if hint is None:
+            hint = TrayHint()
+            hint.restore_requested.connect(self._restore_from_tray)
+            hint.quit_requested.connect(self._quit_from_tray)
+            self._tray_hint = hint
+        hint.popup()
 
     # ------------------------------------------------------------------
     # 统一触发 / 应急恢复
@@ -475,8 +479,8 @@ class MainWindow(QWidget):
         # 控件树遍历那次翻不到它（详见 eventFilter 的注释）。
         self.power_state.setText(i18n.t("已开启" if on else "已关闭"))
         self.power_state.setStyleSheet(
-            f"color:{theme.ACCENT if on else theme.WARN};"
-            "font-size:11px; background:transparent;")
+            f"color:{theme.ACCENT if on else theme.TEXT3};"
+            "font-size:11px; font-weight:600; background:transparent; border:none;")
 
     def _on_power_toggled(self, on: bool) -> None:
         """总开关：关掉立刻停掉正在跑的东西，并让所有开始键失效。"""
@@ -565,6 +569,9 @@ class MainWindow(QWidget):
             e.ignore()
             self._minimize_to_tray()
             return
+        hint = getattr(self, "_tray_hint", None)
+        if hint is not None:
+            hint.hide()
         # 关窗时必须把各页的引擎 / 录制器 / 浮条一起收掉。
         # 以前只停了主窗自己的两个监听：录制中关窗会留下一个可见的 HUD 顶层窗口，
         # Qt 认为还有窗口开着，进程就带着全局监听在后台继续跑。
@@ -649,13 +656,13 @@ class MainWindow(QWidget):
         self._sync_foot_keys()
 
     COMPACT_AT = 1120
-    RAIL_AT = 880
+    RAIL_AT = 780
 
     def _apply_compact(self) -> None:
         if not hasattr(self, "_topbar_lay"):
             return
         compact = self.width() < self.COMPACT_AT
-        rail = self.width() < self.RAIL_AT
+        rail = self.width() <= self.RAIL_AT
         state = (compact, rail)
         if state == getattr(self, "_compact", None):
             return
@@ -665,9 +672,9 @@ class MainWindow(QWidget):
         gutter = 24 if compact else 40
         header = getattr(self, "_header_v", None)
         if header is not None:
-            header.setContentsMargins(gutter, 4, gutter, 18)
+            header.setContentsMargins(gutter, 0, gutter, 10)
         for lay in getattr(self, "_scroll_layouts", []):
-            lay.setContentsMargins(gutter, 0, gutter, 26 if compact else 32)
+            lay.setContentsMargins(gutter, 0, gutter, 18 if compact else 24)
         top = getattr(self, "_topbar_lay", None)
         if top is not None:
             top.setContentsMargins(20 if compact else 28, 0, 8 if compact else 12, 0)
@@ -677,9 +684,10 @@ class MainWindow(QWidget):
         brand_text = getattr(self, "_brand_text", None)
         if brand_text is not None:
             brand_text.setVisible(not compact)
-        power_text = getattr(self, "_power_text", None)
-        if power_text is not None:
-            power_text.setVisible(not rail)
+        for name in ("power_title", "power_state"):
+            lbl = getattr(self, name, None)
+            if lbl is not None:
+                lbl.setVisible(not rail)
         brand_spacer = getattr(self, "_brand_spacer", None)
         if brand_spacer is not None:
             brand_spacer.setVisible(not compact)
@@ -1054,7 +1062,7 @@ class MainWindow(QWidget):
         if effect is None:
             return
         anim = QPropertyAnimation(effect, b"opacity", self)
-        anim.setDuration(240)
+        anim.setDuration(160)
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
         anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -1200,7 +1208,7 @@ class MainWindow(QWidget):
         bar = WindowTitleBar(self)
         bar.setObjectName("TopBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setFixedHeight(66)
+        bar.setFixedHeight(54)
 
         h = QHBoxLayout(bar)
         h.setContentsMargins(28, 0, 12, 0)
@@ -1208,7 +1216,7 @@ class MainWindow(QWidget):
         self._topbar_lay = h
 
         # 品牌位：用户的小胖孩子照片，不再用替身几何标记
-        self._brand_logo = BrandLogo(40)
+        self._brand_logo = BrandLogo(32)
         h.addWidget(self._brand_logo)
 
         brand_text = QWidget()
@@ -1223,7 +1231,7 @@ class MainWindow(QWidget):
         bv.addWidget(s)
         self._brand_text = brand_text
         h.addWidget(brand_text)
-        h.addSpacing(18)
+        h.addSpacing(14)
 
         # 工作台：四个横向页签 + 右侧设置
         nav = QWidget()
@@ -1234,7 +1242,7 @@ class MainWindow(QWidget):
         for i in (0, 1, 2, 4):
             key, title, _sub = PAGES[i]
             btn = NavItem(i18n.t(title), NAV_ICON.get(key, "dot"))
-            btn.setFixedHeight(38)
+            btn.setFixedHeight(34)
             btn.setToolTip(i18n.t(title))
             btn.clicked.connect(lambda idx=i: self._switch_page(idx))
             nh.addWidget(btn)
@@ -1249,43 +1257,37 @@ class MainWindow(QWidget):
             return f
 
         h.addWidget(vline())
-        h.addSpacing(4)
+        h.addSpacing(2)
 
-        # 总开关：让「现在能不能开始」始终在视线里
+        # 总开关：一行横排「标签 · 开关 · 状态 · 热键」，不再上下叠两行文字。
         power_box = QWidget()
         ph = QHBoxLayout(power_box)
         ph.setContentsMargins(0, 0, 0, 0)
-        ph.setSpacing(8)
-        power_text = QWidget()
-        pv = QVBoxLayout(power_text)
-        pv.setContentsMargins(0, 0, 0, 0)
-        pv.setSpacing(0)
+        ph.setSpacing(7)
         self.power_title = QLabel(i18n.t("总开关"))
         self.power_title.setStyleSheet(
             f"color:{theme.TEXT}; font-size:12px; font-weight:600;"
             "background:transparent; border:none;")
+        self.power_switch = PowerSwitch(power.on())
+        self.power_switch.toggled.connect(self._on_power_toggled)
         self.power_state = QLabel("")
         self.power_state.setStyleSheet(
             "font-size:11px; background:transparent; border:none;")
-        pv.addWidget(self.power_title)
-        pv.addWidget(self.power_state)
-        self._power_text = power_text
-        ph.addWidget(power_text)
+        ph.addWidget(self.power_title, 0, Qt.AlignVCenter)
+        ph.addWidget(self.power_switch, 0, Qt.AlignVCenter)
+        ph.addWidget(self.power_state, 0, Qt.AlignVCenter)
         # 总开关旁的键位提示：这一把键随时能开关，别让它藏进设置页
         self.power_key = QLabel(power.hotkey().label)
         self.power_key.setAlignment(Qt.AlignCenter)
-        self.power_key.setFixedHeight(24)
+        self.power_key.setFixedHeight(20)
         self.power_key.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.power_key.setStyleSheet(
             f"color:{theme.TEXT2}; font-size:10px; font-family:{theme.MONO};"
             f"background:{theme.CARD}; border:1px solid {theme.LINE};"
-            "border-radius:7px; padding:2px 7px;"
+            "border-radius:6px; padding:1px 7px;"
         )
         self.power_key.setToolTip(i18n.t("总开关快捷键"))
-        ph.addWidget(self.power_key)
-        self.power_switch = PowerSwitch(power.on())
-        self.power_switch.toggled.connect(self._on_power_toggled)
-        ph.addWidget(self.power_switch)
+        ph.addWidget(self.power_key, 0, Qt.AlignVCenter)
         self._power_lay = ph
         self._sync_power_label(power.on())
         h.addWidget(power_box)
@@ -1294,7 +1296,7 @@ class MainWindow(QWidget):
         # 设置：和四个工作台入口同一套语言
         key, title, _sub = PAGES[3]
         settings_btn = NavItem(i18n.t(title), NAV_ICON.get(key, "sliders"))
-        settings_btn.setFixedHeight(38)
+        settings_btn.setFixedHeight(34)
         settings_btn.setToolTip(i18n.t(title))
         settings_btn.clicked.connect(lambda: self._switch_page(3))
         self.nav_buttons[3] = settings_btn
@@ -1314,47 +1316,49 @@ class MainWindow(QWidget):
         return bar
 
     def _build_page_header(self) -> QWidget:
-        """页面标题区：面包屑 + 宋体大标题 + 说明，右侧是当前键位提示。"""
+        """单行紧凑页头：标题 + 同行说明，右侧同一行放键位提示。"""
         box = QWidget()
         box.setObjectName("PageHeader")
         box.setAttribute(Qt.WA_StyledBackground, True)
         self._page_header = box
         outer = QHBoxLayout(box)
-        outer.setContentsMargins(40, 4, 40, 18)
+        outer.setContentsMargins(40, 0, 40, 10)
         outer.setSpacing(16)
         self._header_v = outer
 
-        left = QVBoxLayout()
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(2)
         self.crumb_label = QLabel("工作台  /  连点器")
-        self.crumb_label.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; letter-spacing:0.5px;"
-            "background:transparent;")
+        self.crumb_label.setVisible(False)  # 保留属性供切页同步，版面不再单列一行
+
+        left = QHBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(12)
         self.title_label = QLabel("连点器")
         self.title_label.setObjectName("H1")
         self.sub_label = QLabel("")
         self.sub_label.setObjectName("Sub")
-        left.addWidget(self.crumb_label)
-        left.addWidget(self.title_label)
-        left.addWidget(self.sub_label)
+        self.sub_label.setStyleSheet("background:transparent;")
+        left.addWidget(self.title_label, 0, Qt.AlignLeft | Qt.AlignBaseline)
+        left.addWidget(self.sub_label, 0, Qt.AlignLeft | Qt.AlignBaseline)
+        left.addStretch(1)
         outer.addLayout(left, 1)
 
         # 键位提示跟着配置实时更新，不再藏在侧栏底部的便签里
         hint_box = QWidget()
-        hv = QVBoxLayout(hint_box)
-        hv.setContentsMargins(0, 0, 0, 4)
-        hv.setSpacing(3)
+        hint_box.setStyleSheet("background:transparent;")
+        hv = QHBoxLayout(hint_box)
+        hv.setContentsMargins(0, 0, 0, 2)
+        hv.setSpacing(8)
         cap = QLabel(i18n.t("快捷键"))
         cap.setStyleSheet(
             f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
-        hv.addWidget(cap, 0, Qt.AlignRight)
+        hv.addWidget(cap, 0, Qt.AlignVCenter)
         keys_row = QHBoxLayout()
         keys_row.setContentsMargins(0, 0, 0, 0)
-        keys_row.setSpacing(12)
+        keys_row.setSpacing(14)
         self._foot_keys: dict[str, QLabel] = {}
         for name, key in (("录制", "record"), ("回放", "play"), ("急停", "stop")):
             pair = QWidget()
+            pair.setStyleSheet("background:transparent;")
             pr = QHBoxLayout(pair)
             pr.setContentsMargins(0, 0, 0, 0)
             pr.setSpacing(5)
@@ -1365,17 +1369,18 @@ class MainWindow(QWidget):
             k.setAlignment(Qt.AlignCenter)
             k.setMinimumWidth(30)
             k.setStyleSheet(
-                f"color:{theme.TEXT2}; font-size:10px; font-family:{theme.MONO};"
+                f"color:{theme.TEXT2}; font-size:11px; font-family:{theme.MONO};"
                 f"background:{theme.CARD}; border:1px solid {theme.LINE};"
-                "border-radius:7px; padding:2px 7px;"
+                "border-radius:6px; padding:0 7px;"
             )
+            k.setFixedHeight(20)
             pr.addWidget(n)
             pr.addWidget(k)
             keys_row.addWidget(pair)
             self._foot_keys[key] = k
         hv.addLayout(keys_row)
         self._foot = hint_box
-        outer.addWidget(hint_box, 0, Qt.AlignBottom)
+        outer.addWidget(hint_box, 0, Qt.AlignVCenter)
         return box
 
     def _on_language_changed(self, lang: str) -> None:
@@ -1392,6 +1397,9 @@ class MainWindow(QWidget):
             if self.tray is not None and not self.tray.isVisible():
                 self.tray.show()
         elif self.tray is not None:
+            hint = getattr(self, "_tray_hint", None)
+            if hint is not None:
+                hint.hide()
             self.tray.hide()
 
     def _on_min_clicked(self) -> None:
@@ -1566,7 +1574,7 @@ class MainWindow(QWidget):
         holder = QWidget()
         holder.setAttribute(Qt.WA_StyledBackground, False)
         lay = QVBoxLayout(holder)
-        lay.setContentsMargins(36, 2, 36, 28)
+        lay.setContentsMargins(40, 0, 40, 24)
         lay.addWidget(page)
         self._scroll_layouts.append(lay)
         sa.setWidget(holder)
@@ -1629,7 +1637,7 @@ class MainWindow(QWidget):
         theme_name = theme.current().en.title() if self._en else theme.current().name
         right = QLabel(f"{brand_name}  ·  {theme_name}  ·  v{__version__}")
         right.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:10px; letter-spacing:0.3px; background:transparent;")
+            f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
         h.addWidget(right)
 
         grip = QSizeGrip(bar)
@@ -1659,7 +1667,6 @@ class MainWindow(QWidget):
         if hasattr(self, "crumb_label"):
             self.crumb_label.setText(
                 f"{i18n.t('工作台')}   /   {i18n.t(title)}")
-        self._animate_header()
         # 页面首次切到时才构建控件，事件过滤器未必覆盖到全部；
         # 切页后补一次翻译，保证英文模式没有中文残留。
         # 只翻当前页：其它页在构建时已翻过，全窗口重扫纯属白烧 30ms。
@@ -1667,41 +1674,45 @@ class MainWindow(QWidget):
             page = self.stack.currentWidget()
             if page is not None:
                 self._translate_tree(page)
+        self._animate_page_in()
 
-    def _animate_header(self) -> None:
-        """切页时让标题轻轻浮现：只动 40px 高的标题区，开销可以忽略。"""
-        box = getattr(self, "_page_header", None)
-        if box is None:
+    def _animate_page_in(self) -> None:
+        """切页给 140ms 轻淡入确认；结束后立刻卸下透明位图，文字保持锐利。"""
+        if not self.isVisible() or getattr(self, "_theme_switching", False):
             return
-        try:
-            if getattr(self, "_header_effect", None) is None or \
-                    self._header_effect.parent() is not box:
-                self._header_effect = QGraphicsOpacityEffect(box)
-                self._header_effect.setOpacity(1.0)
-                box.setGraphicsEffect(self._header_effect)
-                self._header_anim = QPropertyAnimation(
-                    self._header_effect, b"opacity", self)
-                self._header_anim.setDuration(200)
-                self._header_anim.setEasingCurve(QEasingCurve.OutCubic)
-                self._header_anim.finished.connect(self._clear_header_effect)
-            self._header_anim.stop()
-            self._header_effect.setOpacity(0.0)
-            self._header_anim.setStartValue(0.0)
-            self._header_anim.setEndValue(1.0)
-            self._header_anim.start()
-        except RuntimeError:
-            pass
-
-    def _clear_header_effect(self) -> None:
-        """动画结束立刻卸掉透明度位图：常驻 OffscreenEffect 会把中文标题糊掉。"""
-        box = getattr(self, "_page_header", None)
-        if box is not None and getattr(self, "_header_effect", None) is not None:
+        target = self.stack.currentWidget()
+        if target is None:
+            return
+        prev = getattr(self, "_page_fade_widget", None)
+        if prev is not None and prev is not target:
             try:
-                box.setGraphicsEffect(None)
+                prev.setGraphicsEffect(None)
             except RuntimeError:
                 pass
-        self._header_effect = None
-        self._header_anim = None
+        anim = getattr(self, "_page_fade_anim", None)
+        if anim is not None:
+            anim.stop()
+        eff = QGraphicsOpacityEffect(target)
+        eff.setOpacity(0.28)
+        target.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity", self)
+        anim.setDuration(140)
+        anim.setStartValue(0.28)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        def _done(w=target):
+            try:
+                w.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+            if getattr(self, "_page_fade_anim", None) is anim:
+                self._page_fade_anim = None
+
+        anim.finished.connect(_done)
+        self._page_fade_widget = target
+        self._page_fade_anim = anim
+        anim.start()
 
     def _set_state(self, text: str, active: bool = False) -> None:
         color = theme.ACCENT if active else theme.TEXT2

@@ -7,9 +7,10 @@
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QFileInfo, QSize, Qt, Signal
+from PySide6.QtCore import QFileInfo, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
@@ -77,6 +78,29 @@ def _grid_list(widget: QListWidget) -> None:
         f"color:{theme.TEXT}; border:1px solid {theme.LINE2};}}")
 
 
+class _WallpaperScanWorker(QObject):
+    done = Signal(int, object)
+
+    def __init__(self, scan_id: int, root: str | None):
+        super().__init__()
+        self._scan_id = scan_id
+        self._root = root
+
+    def start(self) -> None:
+        threading.Thread(target=self.run, name="wallpaper-we-scan", daemon=True).start()
+
+    def run(self) -> None:
+        try:
+            result = wallpaper.scan_wallpaper_engine(self._root)
+        except Exception as exc:  # noqa: BLE001 - surface scan failures in the page
+            result = (False, [], f"扫描失败：{exc}")
+        try:
+            self.done.emit(self._scan_id, result)
+        except RuntimeError:
+            # 页面已随主题/语言重建销毁，直接丢弃过期结果。
+            pass
+
+
 class WallpaperSettings(QWidget):
     """壁纸引擎设置：所有控件从 wallpaper.load() 回填，改完即存。"""
 
@@ -88,6 +112,8 @@ class WallpaperSettings(QWidget):
         self._cfg = wallpaper.load()
         self._loading = False
         self._we_items: list[dict] = []
+        self._we_scan_id = 0
+        self._we_scan_worker = None
         thumb.loader().ready.connect(self._on_thumb)
 
         root = QVBoxLayout(self)
@@ -137,7 +163,7 @@ class WallpaperSettings(QWidget):
         root.addWidget(self.stack, 1)
         self.tabs.changed.connect(self.stack.setCurrentIndex)
         self._lib_narrow = None
-        self._apply_lib_layout(self.width() < 920)
+        self._apply_lib_layout(self.width() < 900)
 
         # 壁纸再亮，正文也不该被花纹吃掉；让卡片保持近乎实底。
         card_bg = theme.qc(theme.CARD)
@@ -151,7 +177,7 @@ class WallpaperSettings(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._apply_lib_layout(self.width() < 920)
+        self._apply_lib_layout(self.width() < 900)
 
     def _apply_lib_layout(self, narrow: bool) -> None:
         pair = getattr(self, "_lib_pair", None)
@@ -570,7 +596,20 @@ class WallpaperSettings(QWidget):
 
     # -- 本机 Wallpaper Engine -----------------------------------------
     def _on_scan_we(self) -> None:
-        ok, items, msg = wallpaper.scan_wallpaper_engine()
+        self._we_scan_id += 1
+        root = str(self._cfg.get("weRoot") or "").strip() or None
+        self.lb_we.setText(i18n.t("正在扫描本机 Wallpaper Engine…"))
+        worker = _WallpaperScanWorker(self._we_scan_id, root)
+        worker.done.connect(self._on_we_scan_done)
+        self._we_scan_worker = worker
+        worker.start()
+
+    def _on_we_scan_done(self, scan_id: int, result: object) -> None:
+        # Ignore an older scan when the user has started a newer reload.
+        if scan_id != self._we_scan_id:
+            return
+        self._we_scan_worker = None
+        ok, items, msg = result
         self._we_items = items if ok else []
         self.list_we.clear()
         for idx, item in enumerate(items):

@@ -11,7 +11,7 @@ A Windows desktop automation tool: record mouse/keyboard actions and replay them
 
 ## Interface
 
-Top-gallery navigation · warm paper surface · serif display + bundled Noto Sans SC · 9 palettes · an editorial startup page with a blade-reveal transition
+Top-gallery navigation · graphite Precision Console system · DengXian display / Microsoft YaHei UI body · 9 palettes · single state-driven control buttons
 
 ![Clicker · Daylight](docs/screenshots/clicker-light.png)
 ![Settings · Muyun](docs/screenshots/settings-dark.png)
@@ -24,7 +24,7 @@ Top-gallery navigation · warm paper surface · serif display + bundled Noto San
 - **Script library** — search, sort, rename, per-script hotkeys, duplicate, import/export, and a three-state button (Play / Pause / Resume)
 - **AI macro generation** — connect any Anthropic/Gemini-compatible API endpoint and describe the action in plain language (API keys stay on your machine)
 - **Global hotkeys** — F8 record, F9 play, Esc emergency stop; all customizable. One unified trigger controls both macros and the clicker.
-- **UI** — top-gallery navigation (Clicker / Macro Recorder / Script Library / AI Macro / Settings), warm-paper surfaces with 9 palettes, Noto Serif SC display + Noto Sans SC body, custom accent, editorial startup page with blade-reveal motion, responsive layouts down to 780px, English/Chinese switch, wallpaper layer, system tray (the ✕ button minimizes to tray)
+- **UI** — top-gallery navigation (Clicker / Macro Recorder / Script Library / AI Macro / Settings), graphite Precision Console surfaces with 9 palettes, DengXian display + Microsoft YaHei UI body + Bahnschrift numerals, one state-driven start/stop button per engine, responsive breakpoints at 1120/900/780px, English/Chinese switch, wallpaper layer, system tray (the ✕ button minimizes to tray; a custom bottom-right hint window offers a red ✕ to quit completely); see the [visual system](docs/design-system.md)
 
 ---
 
