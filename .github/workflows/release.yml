@@ -103,7 +103,10 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist
-          find . -maxdepth 1 -type f -printf '%f\0' | xargs -0 sha256sum > SHA256SUMS.txt
+          # 先写到 dist 外部，避免把空的 SHA256SUMS.txt 自身算进去；
+          # 按文件名输出，不带 ./<artifact-name>/ 前缀
+          find . -type f -printf '%f\0' | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" ./SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create Release
