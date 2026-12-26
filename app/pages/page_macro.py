@@ -212,12 +212,21 @@ class MacroPage(ResponsivePage):
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(500)
         self._watchdog.timeout.connect(self._check_state)
+        self._hint_timer = QTimer(self)
+        self._hint_timer.setSingleShot(True)
+        self._hint_timer.timeout.connect(self._refresh_hint)
 
         self._load_latest()
         self.refresh_macro_hotkeys()
         self._sync_target_row()
         self._sync_ui()
         self._refresh_hint()
+        power.changed_signal().connect(self._on_power_changed_hint)
+
+    def _on_power_changed_hint(self, on: bool) -> None:
+        if on:
+            self._hint_timer.stop()
+            self._refresh_hint()
 
     # ==================================================================
     # 左栏：录制
@@ -247,7 +256,7 @@ class MacroPage(ResponsivePage):
         self.state_label = QLabel("已就绪")
         self.state_label.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:22px; font-weight:600;"
+            "font-size:20px; font-weight:700;"
         )
         status_row.addWidget(self.state_label)
         status_row.addStretch(1)
@@ -1184,7 +1193,7 @@ class MacroPage(ResponsivePage):
         self.state_label.setText(i18n.t(text))
         self.state_label.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:22px; font-weight:600;"
+            "font-size:20px; font-weight:700;"
         )
         self.state_led.setStyleSheet(
             f"background:{theme.DANGER if color == theme.DANGER else theme.ACCENT};"
@@ -1195,6 +1204,11 @@ class MacroPage(ResponsivePage):
         text = i18n.t(text)
         color = theme.DANGER if error else theme.ACCENT if accent else theme.TEXT3
         self.hint_label.setText(f'<span style="color:{color};">{text}</span>')
+        # 错误/拦截提示 5 秒后自动恢复常规提示；常规提示不触发定时器，避免自循环
+        if error and hasattr(self, "_hint_timer"):
+            self._hint_timer.start(5000)
+        elif hasattr(self, "_hint_timer"):
+            self._hint_timer.stop()
 
     def _refresh_hint(self) -> None:
         rec = self.rec_bind.bind().label

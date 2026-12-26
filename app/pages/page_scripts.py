@@ -324,7 +324,7 @@ class MacroRow(QFrame):
         fm = QFontMetrics(name.font())
         name.setText(fm.elidedText(macro.name, Qt.ElideRight, 360))
         name.setToolTip(macro.name)
-        name.setStyleSheet(f"color:{theme.TEXT}; font-size:14px; font-weight:500;")
+        name.setStyleSheet(f"color:{theme.TEXT}; font-size:14px; font-weight:700;")
 
         meta = QLabel(
             f"{macro.app}  ·  {macros.human_duration(macro.duration)}"
@@ -898,6 +898,7 @@ class ScriptsPage(QWidget):
         self._checked.intersection_update(self._rows)
         for mid, row in self._rows.items():
             row.set_selected(mid == self._selected_mid)
+            row.set_pick_mode(self._pick)
             row.check.setChecked(mid in self._checked)
         self._sync_batch_controls()
 

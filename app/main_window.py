@@ -9,14 +9,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction, QActionGroup, QColor, QIcon, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QFrame, QGraphicsOpacityEffect, QMenu,
     QSystemTrayIcon,
-    QHBoxLayout, QLabel, QScrollArea, QSizeGrip, QStackedWidget,
+    QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizeGrip, QStackedWidget,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -34,6 +34,79 @@ from .pages.page_scripts import ScriptsPage
 from .pages.page_settings import SettingsPage
 from .power_switch import PowerSwitch
 from .widgets import BrandLogo, NavItem, WindowTitleBar, WinButton
+
+
+class WorkspaceWindow(QWidget):
+    """多开工作区：一个独立的完整功能页窗口，拥有自己的引擎与状态。"""
+
+    closed = Signal(int)
+
+    def __init__(self, main, wid: int, index: int, title: str, content: QWidget, page: QWidget):
+        super().__init__(None)
+        self._main = main
+        self.wid = wid
+        self.index = index
+        self.page = page
+        self.setWindowTitle(f"{title} #{wid} · O_X")
+        self.setWindowIcon(icons.brand_icon())
+        self.setStyleSheet(theme.qss())
+        self.setMinimumSize(720, 520)
+        self.resize(960, 720)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        bar = QWidget()
+        bar.setObjectName("WorkspaceBar")
+        bar.setFixedHeight(42)
+        bh = QHBoxLayout(bar)
+        bh.setContentsMargins(14, 0, 10, 0)
+        bh.setSpacing(8)
+        lab = QLabel(f"{title} #{wid}")
+        lab.setStyleSheet(
+            f"color:{theme.TEXT}; font-size:14px; font-weight:700; background:transparent;")
+        bh.addWidget(lab)
+        self.lb_status = QLabel(i18n.t("空闲"))
+        self.lb_status.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:11px; background:transparent;")
+        bh.addWidget(self.lb_status)
+        bh.addStretch(1)
+        hint = QLabel(i18n.t("独立运行 · 全局热键由主窗管理"))
+        hint.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+        bh.addWidget(hint)
+        self.btn_top = QPushButton(i18n.t("置顶"))
+        self.btn_top.setCheckable(True)
+        self.btn_top.setCursor(Qt.PointingHandCursor)
+        self.btn_top.setProperty("compact", True)
+        self.btn_top.toggled.connect(self._on_top)
+        self.btn_close = QPushButton(i18n.t("关闭窗口"))
+        self.btn_close.setCursor(Qt.PointingHandCursor)
+        self.btn_close.setProperty("compact", True)
+        self.btn_close.clicked.connect(self.close)
+        bh.addWidget(self.btn_top)
+        bh.addWidget(self.btn_close)
+        root.addWidget(bar)
+        root.addWidget(content, 1)
+
+    def set_status(self, text: str, active: bool = False) -> None:
+        self.lb_status.setText(str(text) if text else i18n.t("空闲"))
+        self.lb_status.setStyleSheet(
+            f"color:{theme.ACCENT if active else theme.TEXT2}; font-size:11px; background:transparent;")
+
+    def _on_top(self, on: bool) -> None:
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(on))
+        self.show()
+
+    def closeEvent(self, e):
+        self.closed.emit(self.wid)
+        try:
+            if hasattr(self.page, "shutdown"):
+                self.page.shutdown()
+        except Exception:
+            pass
+        super().closeEvent(e)
 
 # 页面元信息：key -> (标题, 副标题)
 PAGES = [
@@ -107,6 +180,9 @@ class MainWindow(QWidget):
         # 真正退出的意图标记：托盘「退出」会先置 True 再 close()。
         # 否则 closeEvent 会把每一次关闭都当成「收进托盘」，进程永远退不掉。
         self._quitting = False
+        self._workspaces: dict[int, WorkspaceWindow] = {}
+        self._ws_seq = 0
+        self._multi_menu: QMenu | None = None
         self._tray_hint = None
 
         # 壁纸层：直接挂在 MainWindow 上而不是 Root 里，这样换肤重建
@@ -337,13 +413,15 @@ class MainWindow(QWidget):
         self._show_tray_hint()
 
     def _show_tray_hint(self) -> None:
+        if not bool(config.get("tray_hint_enabled", True)):
+            return
         hint = getattr(self, "_tray_hint", None)
         if hint is None:
             hint = TrayHint()
             hint.restore_requested.connect(self._restore_from_tray)
             hint.quit_requested.connect(self._quit_from_tray)
             self._tray_hint = hint
-        hint.popup()
+        hint.popup(float(config.get("tray_hint_seconds", 4) or 4))
 
     # ------------------------------------------------------------------
     # 统一触发 / 应急恢复
@@ -480,7 +558,7 @@ class MainWindow(QWidget):
         self.power_state.setText(i18n.t("已开启" if on else "已关闭"))
         self.power_state.setStyleSheet(
             f"color:{theme.ACCENT if on else theme.TEXT3};"
-            "font-size:11px; font-weight:600; background:transparent; border:none;")
+            "font-size:11px; font-weight:700; background:transparent; border:none;")
 
     def _on_power_toggled(self, on: bool) -> None:
         """总开关：关掉立刻停掉正在跑的东西，并让所有开始键失效。"""
@@ -569,6 +647,8 @@ class MainWindow(QWidget):
             e.ignore()
             self._minimize_to_tray()
             return
+        if quitting:
+            self.close_all_workspaces()
         hint = getattr(self, "_tray_hint", None)
         if hint is not None:
             hint.hide()
@@ -607,6 +687,9 @@ class MainWindow(QWidget):
         except Exception:
             pass
         super().closeEvent(e)
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _fit_to_screen(self) -> None:
         """按屏幕可用区域决定初始尺寸并居中，绝不让窗口撑出屏幕。"""
@@ -838,6 +921,8 @@ class MainWindow(QWidget):
             if mode == "accent":
                 self._pending_accent = theme_key
             return
+        # 换肤/切语言时同步刷新多开窗口的样式
+        self._refresh_workspaces()
         self._theme_switching = True
         self._theme_mode = mode
         self._theme_accent_only = (mode == "accent")
@@ -1245,6 +1330,7 @@ class MainWindow(QWidget):
             btn.setFixedHeight(34)
             btn.setToolTip(i18n.t(title))
             btn.clicked.connect(lambda idx=i: self._switch_page(idx))
+            btn.detached.connect(lambda idx=i: self.open_workspace(idx))
             nh.addWidget(btn)
             self.nav_buttons[i] = btn
         h.addWidget(nav)
@@ -1266,7 +1352,7 @@ class MainWindow(QWidget):
         ph.setSpacing(7)
         self.power_title = QLabel(i18n.t("总开关"))
         self.power_title.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:12px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:12px; font-weight:700;"
             "background:transparent; border:none;")
         self.power_switch = PowerSwitch(power.on())
         self.power_switch.toggled.connect(self._on_power_toggled)
@@ -1316,31 +1402,38 @@ class MainWindow(QWidget):
         return bar
 
     def _build_page_header(self) -> QWidget:
-        """单行紧凑页头：标题 + 同行说明，右侧同一行放键位提示。"""
+        """紧凑两行页头：标题在上、完整副标题在下，右侧键位提示垂直居中。"""
         box = QWidget()
         box.setObjectName("PageHeader")
         box.setAttribute(Qt.WA_StyledBackground, True)
         self._page_header = box
         outer = QHBoxLayout(box)
-        outer.setContentsMargins(40, 0, 40, 10)
+        outer.setContentsMargins(40, 2, 40, 10)
         outer.setSpacing(16)
         self._header_v = outer
 
         self.crumb_label = QLabel("工作台  /  连点器")
         self.crumb_label.setVisible(False)  # 保留属性供切页同步，版面不再单列一行
 
-        left = QHBoxLayout()
+        left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(12)
+        left.setSpacing(2)
         self.title_label = QLabel("连点器")
         self.title_label.setObjectName("H1")
         self.sub_label = QLabel("")
         self.sub_label.setObjectName("Sub")
-        self.sub_label.setStyleSheet("background:transparent;")
-        left.addWidget(self.title_label, 0, Qt.AlignLeft | Qt.AlignBaseline)
-        left.addWidget(self.sub_label, 0, Qt.AlignLeft | Qt.AlignBaseline)
-        left.addStretch(1)
+        self.sub_label.setWordWrap(False)
+        self.sub_label.setMinimumWidth(0)
+        left.addWidget(self.title_label)
+        left.addWidget(self.sub_label)
         outer.addLayout(left, 1)
+
+        self.btn_multi = QPushButton(i18n.t("多开"))
+        self.btn_multi.setCursor(Qt.PointingHandCursor)
+        self.btn_multi.setProperty("compact", True)
+        self.btn_multi.setFixedHeight(26)
+        self._multi_menu = QMenu(self)
+        self.btn_multi.clicked.connect(self._show_multi_menu)
 
         # 键位提示跟着配置实时更新，不再藏在侧栏底部的便签里
         hint_box = QWidget()
@@ -1348,6 +1441,8 @@ class MainWindow(QWidget):
         hv = QHBoxLayout(hint_box)
         hv.setContentsMargins(0, 0, 0, 2)
         hv.setSpacing(8)
+        hv.addWidget(self.btn_multi, 0, Qt.AlignVCenter)
+        hv.addWidget(self._sep(), 0, Qt.AlignVCenter)
         cap = QLabel(i18n.t("快捷键"))
         cap.setStyleSheet(
             f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
@@ -1603,19 +1698,23 @@ class MainWindow(QWidget):
 
         self.st_state = QLabel("空闲")
         self.st_state.setStyleSheet(
-            f"color:{theme.TEXT2}; font-size:11px; font-weight:600;"
+            f"color:{theme.TEXT2}; font-size:12px; font-weight:400;"
         )
         self.st_count = QLabel("0")
         self.st_count.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:11px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:12px; font-weight:700;"
         )
         self.st_loop = QLabel("0 / 1")
         self.st_loop.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:11px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:12px; font-weight:700;"
         )
         self.st_speed = QLabel("1.0x")
         self.st_speed.setStyleSheet(
-            f"color:{theme.TEXT}; font-size:11px; font-weight:600;"
+            f"color:{theme.TEXT}; font-size:12px; font-weight:700;"
+        )
+        self.st_multi = QLabel(i18n.t("多开") + " 0")
+        self.st_multi.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:11px; background:transparent;"
         )
 
         h.addWidget(self.dot)
@@ -1631,6 +1730,10 @@ class MainWindow(QWidget):
             h.addWidget(sep)
             h.addWidget(lab)
             h.addWidget(widget)
+        sep = QLabel("·")
+        sep.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+        h.addWidget(sep)
+        h.addWidget(self.st_multi)
         h.addStretch(1)
 
         brand_name = "O_X Macro" if self._en else __release_name__
@@ -1675,6 +1778,145 @@ class MainWindow(QWidget):
             if page is not None:
                 self._translate_tree(page)
         self._animate_page_in()
+
+    # ------------------------------------------------------------------
+    # 多开：新建独立功能页窗口
+    # ------------------------------------------------------------------
+    def _new_standalone_page(self, index: int, win_ref: list):
+        """创建一个全新的页面实例，不占用主窗引用，也不抢全局热键。"""
+        if index == 0:
+            page = ClickerPage()
+            page.watcher._standalone = True
+            page.watcher.set_enabled(False)
+            page.watcher.stop()
+            page.engine_toggled.connect(
+                lambda on: self._ws_status(win_ref[0], "连点中…" if on else "空闲", on))
+        elif index == 1:
+            page = MacroPage()
+            for watcher in (page.watcher, page.macro_watcher):
+                watcher._standalone = True
+                watcher.set_enabled(False)
+                watcher.stop()
+            page.record_toggled.connect(
+                lambda on: self._ws_status(win_ref[0], "录制中…" if on else "空闲", on))
+            page.playing_changed.connect(
+                lambda on: self._ws_status(win_ref[0], "回放中…" if on else "空闲", on))
+        elif index == 2:
+            page = ScriptsPage()
+        elif index == 4:
+            page = AIPage()
+            page.status_message.connect(
+                lambda text, active: self._ws_status(win_ref[0], text, active))
+        else:
+            return None
+        if i18n.is_en():
+            self._translate_tree(page)
+        return page
+
+    @staticmethod
+    def _ws_status(win, text: str, active: bool) -> None:
+        if win is not None:
+            try:
+                win.set_status(text, active)
+            except RuntimeError:
+                pass
+
+    def open_workspace(self, index: int) -> None:
+        """多开一个独立功能页窗口；主窗页面保持不动。"""
+        if index not in (0, 1, 2, 4) or not hasattr(self, "stack"):
+            return
+        win_ref = [None]
+        page = self._new_standalone_page(index, win_ref)
+        if page is None:
+            return
+        self._ws_seq += 1
+        wid = self._ws_seq
+        _key, title, _sub = PAGES[index]
+        content = page if isinstance(page, AIPage) else self._wrap_scroll(page)
+        win = WorkspaceWindow(self, wid, index, i18n.t(title), content, page)
+        win_ref[0] = win
+        win.closed.connect(self.close_workspace)
+        self._workspaces[wid] = win
+        pos = self.geometry().topRight()
+        offset = (len(self._workspaces) - 1) % 6 * 28
+        win.move(max(0, pos.x() + 24 + offset), max(0, pos.y() - 20 + offset))
+        win.show()
+        win.layout().activate()
+        content.show()
+        self._sync_multi_ui()
+
+    def close_workspace(self, wid: int) -> None:
+        win = self._workspaces.pop(wid, None)
+        if win is None:
+            return
+        if win.isVisible():
+            win.hide()
+        win.deleteLater()
+        self._sync_multi_ui()
+
+    def close_all_workspaces(self) -> None:
+        for wid in list(self._workspaces):
+            self.close_workspace(wid)
+
+    def _refresh_workspaces(self) -> None:
+        """换肤 / 切语言时同步刷新所有多开窗口的样式与文案。"""
+        for win in self._workspaces.values():
+            try:
+                win.setStyleSheet(theme.qss())
+                if i18n.is_en():
+                    self._translate_tree(win)
+            except RuntimeError:
+                pass
+
+    def _sync_multi_ui(self) -> None:
+        n = len(self._workspaces)
+        btn = getattr(self, "btn_multi", None)
+        if btn is not None:
+            btn.setText(i18n.t("多开") + (f" {n}" if n else ""))
+        lab = getattr(self, "st_multi", None)
+        if lab is not None:
+            lab.setText(i18n.t("多开") + f" {n}")
+        self._build_multi_menu()
+
+    def _build_multi_menu(self) -> None:
+        menu = getattr(self, "_multi_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        for idx in (0, 1, 2, 4):
+            _key, title, _sub = PAGES[idx]
+            act = menu.addAction(i18n.t("新建") + " " + i18n.t(title))
+            act.triggered.connect(lambda _c=False, i=idx: self.open_workspace(i))
+        if self._workspaces:
+            menu.addSeparator()
+            for wid, win in self._workspaces.items():
+                status = win.lb_status.text()
+                label = f"{win.windowTitle()}" + (f" · {status}" if status else "")
+                act = menu.addAction(label)
+                act.triggered.connect(lambda _c=False, w=wid: self.close_workspace(w))
+                act.setToolTip(i18n.t("点击关闭该窗口"))
+            menu.addSeparator()
+            act = menu.addAction(i18n.t("全部置顶 / 取消置顶"))
+            act.triggered.connect(self._toggle_all_top)
+            act = menu.addAction(i18n.t("关闭全部多开窗口"))
+            act.triggered.connect(lambda _c=False: self.close_all_workspaces())
+
+    def _toggle_all_top(self) -> None:
+        wins = list(self._workspaces.values())
+        if not wins:
+            return
+        target = not any(w.btn_top.isChecked() for w in wins)
+        for w in wins:
+            w.btn_top.setChecked(target)
+
+    def _show_multi_menu(self) -> None:
+        menu = getattr(self, "_multi_menu", None)
+        btn = getattr(self, "btn_multi", None)
+        if menu is None or btn is None:
+            return
+        self._build_multi_menu()
+        pos = btn.mapToGlobal(QPoint(0, btn.height() + 4))
+        menu.exec(pos)
 
     def _animate_page_in(self) -> None:
         """切页给 140ms 轻淡入确认；结束后立刻卸下透明位图，文字保持锐利。"""

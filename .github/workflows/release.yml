@@ -60,19 +60,12 @@ jobs:
         if: matrix.target == 'win'
         shell: pwsh
         run: |
-          python packaging/build.py --target win --no-installer
-          # ISCC 把 .iss 内的相对路径按脚本所在目录(packaging/)解析，
-          # 所以这里必须传绝对路径，避免拼成 packaging/packaging/output
-          $root = (Get-Location).Path
-          $dist = Join-Path $root "packaging/output/O_X Macro"
-          $outDir = Join-Path $root "packaging/output"
-          $iss = Join-Path $root "packaging/O_X_Macro.iss"
-          # GitHub Windows runner 自带 Inno Setup 6；中文语言文件随仓库提供
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-            "/DAppBuildDir=$dist" "/DAppOutputDir=$outDir" `
-            "$iss"
+          # build.py 依次产出 onedir 应用、Inno 静默核心、PySide6 自绘 setup.exe
+          python packaging/build.py --target win
+          $outDir = Join-Path (Get-Location).Path "packaging/output"
           Rename-Item -Path (Join-Path $outDir "O_X_Macro_Setup.exe") `
             -NewName "${{ matrix.artifact }}"
+          Remove-Item -Path (Join-Path $outDir "O_X_Macro_Setup_core.exe") -Force
 
       - name: Build (macOS)
         if: matrix.target == 'mac'
@@ -110,7 +103,7 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist
-          find . -type f -print0 | xargs -0 sha256sum > SHA256SUMS.txt
+          find . -maxdepth 1 -type f -printf '%f\0' | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create Release

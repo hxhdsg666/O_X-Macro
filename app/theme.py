@@ -51,7 +51,7 @@ THEMES: list[Theme] = [
     Theme(
         key="muyun", name="石墨", en="GRAPHITE",
         bg="#1B1D1F", sidebar="#17191B", card="#24272A", card2="#2B2E32", inset="#141618",
-        text="#EDEAE2", text2="#B5B1A8", text3="#8E8B83",
+        text="#EDEAE2", text2="#B5B1A8", text3="#9E9B92",
         accent="#B8E356", accent_d="#98C83A", accent_soft="rgba(184,227,86,28)",
         danger="#E86850", danger_soft="rgba(232,104,80,30)", warn="#E8B84B",
         line="rgba(237,234,226,22)", line2="rgba(237,234,226,44)",
@@ -61,7 +61,7 @@ THEMES: list[Theme] = [
     Theme(
         key="graphite", name="深海", en="NAVY",
         bg="#131C26", sidebar="#101821", card="#1C2835", card2="#233242", inset="#0F1720",
-        text="#ECEEE9", text2="#B0BCC4", text3="#8797A2",
+        text="#ECEEE9", text2="#B0BCC4", text3="#98AAB5",
         accent="#5FB8D9", accent_d="#4399BA", accent_soft="rgba(95,184,217,28)",
         danger="#E86850", danger_soft="rgba(232,104,80,30)", warn="#E8B84B",
         line="rgba(236,238,233,22)", line2="rgba(236,238,233,44)",
@@ -71,7 +71,7 @@ THEMES: list[Theme] = [
     Theme(
         key="jade", name="磷光", en="PHOSPHOR",
         bg="#101B16", sidebar="#0C1611", card="#172820", card2="#1D3228", inset="#0D1B14",
-        text="#E8F0E8", text2="#ACC2B3", text3="#829E8E",
+        text="#E8F0E8", text2="#ACC2B3", text3="#95B4A2",
         accent="#5AD69A", accent_d="#3EB67E", accent_soft="rgba(90,214,154,28)",
         danger="#E86850", danger_soft="rgba(232,104,80,30)", warn="#E8B84B",
         line="rgba(232,240,232,22)", line2="rgba(232,240,232,44)",
@@ -81,7 +81,7 @@ THEMES: list[Theme] = [
     Theme(
         key="sakura", name="赤陶", en="TERRACOTTA",
         bg="#221917", sidebar="#1C1412", card="#2E2220", card2="#382A27", inset="#1B1311",
-        text="#F2EAE5", text2="#C4B2AA", text3="#9C8981",
+        text="#F2EAE5", text2="#C4B2AA", text3="#B09C93",
         accent="#E58A63", accent_d="#C96D47", accent_soft="rgba(229,138,99,28)",
         danger="#FF7A62", danger_soft="rgba(255,122,98,30)", warn="#E8B84B",
         line="rgba(242,234,229,22)", line2="rgba(242,234,229,44)",
@@ -91,7 +91,7 @@ THEMES: list[Theme] = [
     Theme(
         key="amber", name="琥珀", en="AMBER",
         bg="#1D1A14", sidebar="#17140F", card="#29241C", card2="#332C22", inset="#17140F",
-        text="#F3EDE0", text2="#C2B8A4", text3="#998F7C",
+        text="#F3EDE0", text2="#C2B8A4", text3="#ABA089",
         accent="#F0B24A", accent_d="#CC912B", accent_soft="rgba(240,178,74,28)",
         danger="#E86850", danger_soft="rgba(232,104,80,30)", warn="#F0B24A",
         line="rgba(243,237,224,22)", line2="rgba(243,237,224,44)",
@@ -102,7 +102,7 @@ THEMES: list[Theme] = [
     Theme(
         key="daylight", name="铝灰", en="ALLOY",
         bg="#E5E5E1", sidebar="#DBDBD5", card="#F4F4F0", card2="#ECECE7", inset="#D9D9D2",
-        text="#1D1F21", text2="#4B4E51", text3="#686B6E",
+        text="#1D1F21", text2="#4B4E51", text3="#5F6266",
         accent="#3F6E1A", accent_d="#2F5312", accent_soft="rgba(63,110,26,24)",
         danger="#C8442E", danger_soft="rgba(200,68,46,24)", warn="#8A6112",
         line="rgba(29,31,33,24)", line2="rgba(29,31,33,48)",
@@ -112,7 +112,7 @@ THEMES: list[Theme] = [
     Theme(
         key="sand", name="蓝图", en="BLUEPRINT",
         bg="#E4E9ED", sidebar="#D9E0E6", card="#F6F8FA", card2="#EBF0F4", inset="#D4DEE5",
-        text="#17242E", text2="#455863", text3="#637680",
+        text="#17242E", text2="#455863", text3="#586B76",
         accent="#0E6B8A", accent_d="#0A536B", accent_soft="rgba(14,107,138,24)",
         danger="#C8442E", danger_soft="rgba(200,68,46,24)", warn="#8A6112",
         line="rgba(23,36,46,24)", line2="rgba(23,36,46,48)",
@@ -122,7 +122,7 @@ THEMES: list[Theme] = [
     Theme(
         key="mint", name="军绿", en="FIELD",
         bg="#E7E8E2", sidebar="#DDDFD6", card="#F6F6F2", card2="#ECEEE8", inset="#D7DAD0",
-        text="#21261C", text2="#50574A", text3="#6D7466",
+        text="#21261C", text2="#50574A", text3="#62695B",
         accent="#4B6E22", accent_d="#385317", accent_soft="rgba(75,110,34,24)",
         danger="#C8442E", danger_soft="rgba(200,68,46,24)", warn="#8A6112",
         line="rgba(33,38,28,24)", line2="rgba(33,38,28,48)",
@@ -132,7 +132,7 @@ THEMES: list[Theme] = [
     Theme(
         key="blossom", name="岩灰", en="SLATE",
         bg="#E6E6E8", sidebar="#DCDCDE", card="#F6F6F7", card2="#ECECEE", inset="#D6D6D9",
-        text="#222226", text2="#525258", text3="#6E6E75",
+        text="#222226", text2="#525258", text3="#626269",
         accent="#96502F", accent_d="#7A3E22", accent_soft="rgba(150,80,47,24)",
         danger="#C8442E", danger_soft="rgba(200,68,46,24)", warn="#8A6112",
         line="rgba(34,34,38,24)", line2="rgba(34,34,38,48)",
@@ -142,8 +142,8 @@ THEMES: list[Theme] = [
 ]
 
 FONT = '"Microsoft YaHei UI"'
-DISPLAY = '"DengXian"'
-BRAND = '"DengXian"'
+DISPLAY = '"Microsoft YaHei UI"'
+BRAND = '"Microsoft YaHei UI"'
 NUM = '"Bahnschrift", "Consolas"'
 MONO = '"Consolas"'
 
@@ -198,7 +198,7 @@ def resolve_fonts() -> None:
         if cand in fams or not fams:
             FONT = f'"{cand}"'
             break
-    for cand in ("DengXian", "Microsoft YaHei UI", "SimHei"):
+    for cand in ("Microsoft YaHei UI", "Microsoft YaHei", "DengXian"):
         if cand in fams:
             DISPLAY = f'"{cand}"'
             break
@@ -370,25 +370,25 @@ QWidget#StatusBar {
 }
 
 /* ---------- 页面标题：等线标题 + 一行清晰说明 ---------- */
-QLabel#H1       { font-family: @DISPLAY@; font-size: 24px; font-weight: 600; }
-QLabel#Sub      { color: @TEXT3@; font-size: 12px; }
+QLabel#H1       { font-family: @DISPLAY@; font-size: 22px; font-weight: 700; }
+QLabel#Sub      { color: @TEXT2@; font-size: 12px; }
 QLabel#Brand    { font-family: @BRAND@; font-size: 16px; font-weight: 700; }
 QLabel#BrandSub { color: @TEXT3@; font-size: 11px; }
 
 /* ---------- 文字层级 ---------- */
-QLabel#FieldLabel { color: @TEXT@; font-size: 13px; font-weight: 500; background: transparent; }
-QLabel#RowTitle   { color: @TEXT@; font-size: 13px; font-weight: 500; background: transparent; }
+QLabel#FieldLabel { color: @TEXT@; font-size: 13px; font-weight: 400; background: transparent; }
+QLabel#RowTitle   { color: @TEXT@; font-size: 13px; font-weight: 400; background: transparent; }
 QLabel#FieldHint  { color: @TEXT3@; font-size: 12px; background: transparent; }
 QLabel#Muted      { color: @TEXT3@; font-size: 12px; background: transparent; }
 QLabel#Value      { color: @TEXT@; font-size: 13px; background: transparent; }
-QLabel#Caption    { color: @TEXT3@; font-size: 11px; font-weight: 600; background: transparent; }
+QLabel#Caption    { color: @TEXT3@; font-size: 12px; font-weight: 400; background: transparent; }
 QLabel#BindChip   {
     color: @TEXT@;
     background: @INSET@;
     border: 1px solid transparent;
     border-radius: @R_CTRL@px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 /* ---------- 卡片：面板底色 + 可见细边框 + 3px 小圆角 ---------- */
@@ -397,7 +397,7 @@ QFrame#Card {
     border: 1px solid @LINE@;
     border-radius: @R_CARD@px;
 }
-QLabel#CardTitle { font-size: 14px; font-weight: 600; }
+QLabel#CardTitle { font-size: 14px; font-weight: 700; }
 QLabel#CardSub   { color: @TEXT3@; font-size: 12px; }
 
 /* ---------- 内嵌块（日志 / 代码 / 提示） ---------- */
@@ -409,7 +409,7 @@ QFrame#Block {
 QLabel#BlockLabel {
     color: @TEXT2@;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 /* ---------- 按钮 ---------- */
@@ -434,7 +434,7 @@ QPushButton[variant="primary"] {
     border: 1px solid @ACCENT_D@;
     border-radius: 8px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
     padding: 10px 18px;
 }
 QPushButton[variant="primary"]:hover { background: @PRIMARY_H@; }
@@ -450,7 +450,7 @@ QPushButton[variant="stop"] {
     border: 1px solid @DANGER_D@;
     border-radius: 8px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
     padding: 10px 18px;
 }
 QPushButton[variant="stop"]:hover { background: @STOP_H@; border-color: @STOP_H@; }
@@ -572,7 +572,7 @@ QLineEdit#Num {
     color: @TEXT@;
     font-family: @NUM@;
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 700;
     padding: 0 4px;
 }
 QPushButton#Step {
@@ -611,7 +611,7 @@ QPushButton#SegBtn:checked {
     background: @CARD@;
     color: @ACCENT@;
     border: 1px solid @ACCENT@;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 QPushButton#Chip {
@@ -627,7 +627,7 @@ QPushButton#Chip:checked {
     background: @ACCENT_SOFT@;
     color: @TEXT@;
     border: 1px solid @ACCENT@;
-    font-weight: 600;
+    font-weight: 700;
 }
 QPushButton#Chip:disabled { color: @TEXT3@; }
 

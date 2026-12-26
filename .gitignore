@@ -38,6 +38,7 @@ app/assets/brand/app.ico
 app/assets/brand/wizard.bmp
 app/assets/brand/wizard_small.bmp
 app/assets/brand/wizard_back.png
+app/assets/brand/setup_bg.png
 *.spec.bak
 *.log
 .DS_Store

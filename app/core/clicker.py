@@ -197,7 +197,8 @@ class TriggerWatcher(QObject):
         self._down = False
 
     def set_enabled(self, on: bool) -> None:
-        self._enabled = on
+        # 多开工作区实例不占用全局热键，避免多个连点器同时被 F6/Esc 触发
+        self._enabled = bool(on) and not getattr(self, "_standalone", False)
         if on:
             self._down = False      # 禁用期间可能错过松开，重新启用时清状态
 

@@ -272,6 +272,7 @@ class NavItem(QWidget):
     """顶栏导航项：图标与文字；悬停淡入圆角底，选中用 2px 信号线标记。"""
 
     clicked = Signal()
+    detached = Signal()
 
     def __init__(self, text: str, icon: str = "dot", parent=None):
         super().__init__(parent)
@@ -330,7 +331,7 @@ class NavItem(QWidget):
         if color != self._icon_color:
             self._icon_color = color
             self._emoji.setPixmap(icons.make_pixmap(self._icon_name, color, 18))
-        weight = "600" if self._checked else "400"
+        weight = "700" if self._checked else "400"
         self._text.setStyleSheet(
             f"color:{color}; font-size:13px; font-weight:{weight}; background:transparent;"
         )
@@ -372,6 +373,13 @@ class NavItem(QWidget):
             self.clicked.emit()
             return
         super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            e.accept()
+            self.detached.emit()
+            return
+        super().mouseDoubleClickEvent(e)
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -854,7 +862,7 @@ class Stat(QWidget):
         cjk = any("\u4e00" <= ch <= "\u9fff" for ch in str(text))
         family, size = (theme.FONT, 18) if cjk else (theme.NUM, 22)
         self.num.setStyleSheet(
-            f"color:{self._color}; font-family:{family}; font-size:{size}px; font-weight:600;"
+            f"color:{self._color}; font-family:{family}; font-size:{size}px; font-weight:700;"
         )
 
     def set_value(self, text: str) -> None:
@@ -1138,7 +1146,7 @@ class LineTabs(QWidget):
                 f"QPushButton#LineTab{{background:transparent; border:none;"
                 f"color:{theme.TEXT3}; font-size:14px; padding:4px 1px 8px 1px;}}"
                 f"QPushButton#LineTab:hover{{color:{theme.TEXT};}}"
-                f"QPushButton#LineTab:checked{{color:{theme.TEXT}; font-weight:600;}}"
+                f"QPushButton#LineTab:checked{{color:{theme.TEXT}; font-weight:700;}}"
             )
             self._group.addButton(b, i)
             b.clicked.connect(lambda _c=False, idx=i: self.changed.emit(idx))

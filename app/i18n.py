@@ -220,6 +220,43 @@ TEXT = {
     '双击托盘图标可恢复窗口': 'Double-click the tray icon to restore',
     '点击即可完全退出': 'Click to quit completely',
     '点击即可完全退出，结束整个程序': 'Click to quit completely and exit the app',
+    '多开与实例': 'Multi-instance',
+    '多开实例': 'Instance',
+    '默认单实例 · 需要时显式多开': 'Single instance by default · spawn explicitly when needed',
+    '当前实例': 'Current instance',
+    '独立配置目录；配置、脚本、备份互不影响': 'Separate profile: settings, scripts and backups stay isolated',
+    '主实例': 'Main instance',
+    '运行中': 'Running',
+    '刷新': 'Refresh',
+    '正在监听的实例（命名管道实时检测）': 'Active instances (named pipe detection)',
+    '打开新实例': 'Open new instance',
+    '＋ 打开新实例': '＋ Open new instance',
+    '新窗口独立配置，默认不抢全局热键': 'Separate profile; global hotkeys off by default',
+    '本实例响应全局热键': 'Enable global hotkeys for this instance',
+    '默认关闭；开启后与主实例同时响应同一组热键': 'Off by default; when on, shares hotkeys with the main instance',
+    '再次打开程序只会唤起当前窗口，不会多开；开机自启动由主实例管理。': 'Launching again only restores this window; startup is managed by the main instance.',
+    '点右上角 ✕ 或最小化都收进托盘，右下角小窗点红叉即可完全退出': 'Minimize or press ✕ to hide to tray; click the red ✕ in the corner hint to quit completely',
+    '独立窗口': 'Detach window',
+    '收回窗口': 'Reattach',
+    '收回主窗': 'Reattach',
+    '该页面已在独立窗口打开': 'This page is open in a separate window',
+    '把当前页收回主窗口': 'Move this page back into the main window',
+    '把当前功能页拆成独立窗口（也可双击顶栏导航项）': 'Open this page in its own window (or double-click a top nav item)',
+    '多开': 'Multi-open',
+    '新建': 'New',
+    '关闭窗口': 'Close',
+    '关闭全部多开窗口': 'Close all extra windows',
+    '空闲': 'Idle',
+    '独立运行 · 全局热键由主窗管理': 'Independent · global hotkeys stay with main window',
+    '连点中…': 'Clicking…',
+    '录制中…': 'Recording…',
+    '回放中…': 'Playing…',
+    '点击关闭该窗口': 'Click to close this window',
+    '全部置顶 / 取消置顶': 'Pin all / unpin all',
+    '托盘提示小窗': 'Tray hint popup',
+    '最小化时右下角提示，红叉点一下即可完全退出': 'Bottom-right hint on minimize; click red ✕ to quit completely',
+    '提示显示时长': 'Hint display time',
+    '无人操作时自动收起，单位秒；鼠标移开后快速收起': 'Auto-hide after this many seconds (s); hides sooner after mouse leaves',
 
     # 全界面词条补全
     '0 = 不限制': '0 = unlimited',
@@ -359,6 +396,8 @@ TEXT = {
     '部分壁纸本身没有音轨，开启后也可能无声': 'Some wallpapers have no audio',
     '配置档案': 'Profiles',
     '重新检测': 'Recheck',
+    '选择检测窗口': 'Select Window to Detect',
+    '选择窗口': 'Pick Window',
     '铺满会裁切，完整显示会留边': 'Fill crops; Fit keeps borders',
     '键盘与鼠标按键都能绑': 'Keyboard & mouse keys can bind',
     '高级设置': 'Advanced',
@@ -466,8 +505,8 @@ TEXT = {
     # 总开关关闭时所有「开始」入口的统一拦截图（power.blocked_reason）。
     # 之前只有「所有开始键暂停」那条进了词典，这条漏了，
     # 英文模式下按开始键弹出来的提示是整句中文。
-    '总开关已关闭 · 先点左上角「总开关」再开始':
-        'Power is off · turn on "Power" at the top left to start',
+    '总开关已关闭 · 按 F5 或点右上角「总开关」再开始':
+        'Power is off · press F5 or click Power (top right) to start',
     # 托盘右键菜单
     '显示主窗口': 'Show Window',
     '恢复窗口': 'Restore Window',
@@ -501,6 +540,7 @@ PHRASES = {
     "正在录制 · {*}": "Recording · {0}",
     "已选点  ({*}, {*})": "Picked point  ({0}, {1})",
     "已保存 · {*} · {*} · {*} 事件": "Saved · {0} · {1} · {2} events",
+    "已重试模型请求 ({*}/{*}) · {*}s": "Retrying model request ({0}/{1}) · {2}s",
 
     # ---- 宏录制：提示行 ----
     "再按一次 {*} 才开始录制": "Press {0} again to start recording",
@@ -757,6 +797,10 @@ PHRASES = {
     "已生成 {*} 条动作 · 约 {*} 毫秒，可继续修改脚本或直接保存":
         "Generated {0} actions · about {1} ms. Edit the script or save it",
     "还没有可保存的宏": "No macro to save yet",
+    "取消（保持键位）": "Cancel (keep bindings)",
+    "确认并恢复上一个键位": "Confirm and restore previous bindings",
+    "{*} 条动作 · {*}ms · 点击 {*} / 按键 {*} / 移动 {*} / 滚轮 {*} / 切窗 {*}":
+        "{0} actions · {1}ms · clicks {2} / keys {3} / moves {4} / wheel {5} / window switches {6}",
     "已另存为新脚本：{*}（原脚本未改动）": "Saved as a new script: {0} (original unchanged)",
     "当前没有可更新的原脚本": "No original script to update",
     "更新失败：原脚本文件不可写": "Update failed: original file is read-only",
@@ -1024,6 +1068,7 @@ PHRASES = {
     "屏幕画面 · {*}": "Screen · {0}",
     "游戏分辨率 · {*}": "Game resolution · {0}",
     "当前窗口 · {*}": "Foreground · {0}",
+    "已检测窗口 {*}": "Detected window: {0}",
     "记忆 · {*} 条重要数据": "Memory · {0} facts",
     "就绪 · {*} · {*} · {*}": "Ready · {0} · {1} · {2}",
     "系统未知": "System unknown",

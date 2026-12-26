@@ -349,7 +349,7 @@ class ChatBubble(QWidget):
         # 这次请求到底做完了没有、花了多久、注入了哪些上下文。
         head = QLabel(i18n.t("已完成"))
         head.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; font-weight:600;"
+            f"color:{theme.TEXT3}; font-size:11px; font-weight:400;"
             "background:transparent;")
         v.addWidget(head)
 

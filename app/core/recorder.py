@@ -748,7 +748,8 @@ class BindWatcher(QObject):
         self._held.clear()      # 键位换了，旧的按下状态不再可信
 
     def set_enabled(self, on: bool) -> None:
-        self._enabled = on
+        # 多开工作区实例不占用全局热键，避免多个宏页同时被 F8/F9/Esc 触发
+        self._enabled = bool(on) and not getattr(self, "_standalone", False)
         if on:
             # 禁用期间可能错过松开事件，重新启用时清掉，
             # 免得某个键永远卡在「还按着」的状态里

@@ -33,6 +33,8 @@ ICON = ROOT / "app/assets/brand/app.ico"
 WIZARD = ROOT / "app/assets/brand/wizard.bmp"
 WIZARD_SMALL = ROOT / "app/assets/brand/wizard_small.bmp"
 WIZARD_BACK = ROOT / "app/assets/brand/wizard_back.png"
+# 自绘一键安装前端的深色流光背景（2x of 740x640）
+SETUP_BG = ROOT / "app/assets/brand/setup_bg.png"
 # 与 app/theme.py「精密操作台」视觉保持一致：铝灰底 + 石墨品牌卡 + 青柠信号色。
 PAPER = "#E5E5E1"
 INK = "#1B1D1F"
@@ -86,7 +88,7 @@ def _make_image_assets() -> Path | None:
         # 版本号直接取 app/__init__.py，避免向导徽章与程序版本不一致
         init_txt = (ROOT / "app/__init__.py").read_text(encoding="utf-8")
         m = _re.search(r'__version__\s*=\s*"([^"]+)"', init_txt)
-        version = m.group(1) if m else "1.1.1"
+        version = m.group(1) if m else "1.2.0"
 
         def rgba(hex_color: str, alpha: int) -> QColor:
             """带 alpha 的十六进制颜色（PySide6 不接受 QColor(str, alpha)）。"""
@@ -275,9 +277,104 @@ def _make_image_assets() -> Path | None:
         return None
 
 
+def _make_setup_bg() -> Path | None:
+    """生成自绘一键安装器的深色流光背景（参考 biubiu 风格，纯图形无文字）。
+
+    深蓝黑底 + 蓝色径向光晕 + 斜向流光丝带 + 极淡孩子照片肌理，
+    文字全部由 setup_ui.py 实时绘制，保证任意语言清晰锐利。
+    """
+    try:
+        import os as _os
+        _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QPointF, QRectF, Qt
+        from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter,
+                                   QPainterPath, QPen, QRadialGradient)
+        from PySide6.QtWidgets import QApplication
+        if QApplication.instance() is None:
+            QApplication([])
+        W, H = 1480, 1280
+        img = QImage(W, H, QImage.Format_ARGB32)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        base = QLinearGradient(0, 0, 0, H)
+        base.setColorAt(0.0, QColor("#030612"))
+        base.setColorAt(0.5, QColor("#071436"))
+        base.setColorAt(1.0, QColor("#040A1D"))
+        p.fillRect(0, 0, W, H, base)
+
+        # 两处蓝青径向光晕
+        for cx, cy, rad, c0 in (
+            (W * 0.72, H * 0.36, W * 0.70, QColor("#1252EC")),
+            (W * 0.12, H * 0.88, W * 0.62, QColor("#0041C4")),
+        ):
+            g = QRadialGradient(QPointF(cx, cy), rad)
+            col = QColor(c0); col.setAlpha(150)
+            g.setColorAt(0.0, col)
+            mid = QColor(c0); mid.setAlpha(52)
+            g.setColorAt(0.45, mid)
+            end = QColor(c0); end.setAlpha(0)
+            g.setColorAt(1.0, end)
+            p.fillRect(0, 0, W, H, g)
+
+        # 极淡孩子照片肌理（右下 8% 以内，保持文字区干净）
+        if LOGO.exists():
+            src = QImage(str(LOGO))
+            if not src.isNull():
+                side = min(src.width(), src.height())
+                photo = src.copy((src.width() - side) // 2, (src.height() - side) // 2,
+                                 side, side).scaled(W, H, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                                    Qt.TransformationMode.SmoothTransformation)
+                layer = QImage(W, H, QImage.Format_ARGB32)
+                layer.fill(Qt.GlobalColor.transparent)
+                lp = QPainter(layer)
+                lp.drawImage(0, 0, photo)
+                lp.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+                mask = QLinearGradient(0, 0, W, 0)
+                mask.setColorAt(0.0, QColor(0, 0, 0, 0))
+                mask.setColorAt(0.45, QColor(0, 0, 0, 8))
+                mask.setColorAt(1.0, QColor(0, 0, 0, 22))
+                lp.fillRect(0, 0, W, H, mask)
+                lp.end()
+                p.drawImage(0, 0, layer)
+
+        # 斜向流光丝带：多层宽笔触叠加形成柔和光带
+        ribbons = [
+            (QPointF(-120, 1120), QPointF(420, 840), QPointF(900, 620), QPointF(1620, 230), "#1876FF", 96),
+            (QPointF(-80, 1220), QPointF(480, 960), QPointF(1020, 760), QPointF(1620, 400), "#00CFFF", 52),
+            (QPointF(-160, 980), QPointF(360, 760), QPointF(860, 540), QPointF(1580, 120), "#3E92FF", 40),
+            (QPointF(80, 1300), QPointF(620, 1080), QPointF(1120, 900), QPointF(1620, 620), "#0058E6", 72),
+        ]
+        for start, c1, c2, end, color, alpha in ribbons:
+            path = QPainterPath(start)
+            path.cubicTo(c1, c2, end)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for width, a in ((150, alpha // 7), (92, alpha // 4), (46, alpha // 2), (16, alpha)):
+                col = QColor(color); col.setAlpha(a)
+                pen = QPen(col, width)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawPath(path)
+
+        # 顶部与底部轻压暗，标题栏和协议行更稳
+        top = QLinearGradient(0, 0, 0, 120)
+        top.setColorAt(0, QColor(0, 0, 0, 120)); top.setColorAt(1, QColor(0, 0, 0, 0))
+        p.fillRect(0, 0, W, 120, top)
+        p.setPen(Qt.NoPen)
+        p.end()
+        SETUP_BG.parent.mkdir(parents=True, exist_ok=True)
+        img.save(str(SETUP_BG), "PNG")
+        return SETUP_BG
+    except Exception as exc:
+        print(f"Setup background generation skipped: {exc}", flush=True)
+        return None
+
+
 def make_icon() -> Path | None:
     """兼容旧调用名。"""
-    return _make_image_assets()
+    res = _make_image_assets()
+    _make_setup_bg()
+    return res
 
 
 def run(cmd: list[str], **kw) -> None:
@@ -340,7 +437,7 @@ def build_onedir(target: str) -> Path:
 
 
 def build_installer(dist: Path) -> Path | None:
-    """Windows 上调用 Inno Setup 生成 setup.exe。"""
+    """Windows 上编译 Inno 静默核心，再打出自绘一键安装器 setup.exe。"""
     if platform.system() != "Windows":
         print("Non-Windows: skipping setup.exe (built separately in CI)", flush=True)
         return None
@@ -348,8 +445,35 @@ def build_installer(dist: Path) -> Path | None:
     if iscc is None:
         print("Inno Setup not found: skipping setup.exe (use --no-installer to skip explicitly)", flush=True)
         return None
+
+    # 1) Inno Setup 静默核心：负责文件复制、快捷方式、HKCU Run、卸载器
     iss = Path(__file__).resolve().parent / "O_X_Macro.iss"
-    run([iscc, str(iss), f"/DAppBuildDir={dist}", f"/DAppOutputDir={OUT}"])
+    core = OUT / "O_X_Macro_Setup_core.exe"
+    run([iscc, str(iss), f"/DAppBuildDir={dist}", f"/DAppOutputDir={OUT}",
+         "/DMyOutputBase=O_X_Macro_Setup_core"])
+    if not core.exists():
+        raise RuntimeError(f"Inno core installer not produced: {core}")
+
+    # 2) PySide6 自绘前端：深色流光、胶囊按钮、协议与自定义设置
+    bg = _make_setup_bg()
+    ui = Path(__file__).resolve().parent / "setup_ui.py"
+    ui_build = BUILD / "ui"
+    cmd = [
+        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+        "--onefile", "--windowed", "--name", "O_X_Macro_Setup",
+        "--distpath", str(OUT),
+        "--workpath", str(ui_build),
+        "--specpath", str(ui_build),
+        "--add-data", f"{core}{os.pathsep}.",
+        "--add-data", f"{LOGO}{os.pathsep}.",
+        "--add-data", f"{ROOT / 'LICENSE'}{os.pathsep}.",
+    ]
+    if bg is not None:
+        cmd += ["--add-data", f"{bg}{os.pathsep}."]
+    if ICON.exists():
+        cmd += ["--icon", str(ICON)]
+    cmd.append(str(ui))
+    run(cmd)
     exe = OUT / "O_X_Macro_Setup.exe"
     return exe if exe.exists() else None
 

@@ -180,7 +180,7 @@ class BootScreen(QWidget):
         p.setPen(QColor(_TEXT))
         f_brand = QFont("Bahnschrift")
         f_brand.setPixelSize(25)
-        f_brand.setWeight(QFont.DemiBold)
+        f_brand.setWeight(QFont.Bold)
         f_brand.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
         p.setFont(f_brand)
         p.drawText(QRectF(x + 84, y + 20, 260, 30), Qt.AlignLeft | Qt.AlignVCenter, "O_X Macro")

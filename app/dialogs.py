@@ -74,7 +74,8 @@ class WindowPicker(QDialog):
     """录制前选择目标窗口。"""
 
     def __init__(self, parent=None, current: WindowInfo | None = None,
-                 hotkey_foreground: WindowInfo | None = None):
+                 hotkey_foreground: WindowInfo | None = None,
+                 title: str = ""):
         super().__init__(parent)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -90,8 +91,8 @@ class WindowPicker(QDialog):
         outer.setContentsMargins(22, 20, 22, 16)
         outer.setSpacing(0)
 
-        title = QLabel(i18n.t("选择录制目标"))
-        title.setStyleSheet(
+        title_label = QLabel(i18n.t(title or "选择录制目标"))
+        title_label.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:22px;"
             "font-weight:600;"
         )
@@ -101,7 +102,7 @@ class WindowPicker(QDialog):
         ))
         sub.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
         sub.setWordWrap(True)
-        outer.addWidget(title)
+        outer.addWidget(title_label)
         outer.addSpacing(4)
         outer.addWidget(sub)
         outer.addSpacing(12)
@@ -531,7 +532,7 @@ class TrayHint(QWidget):
     """最小化到托盘后的自绘小窗：替代系统 Toast，不占任务栏、不抢焦点。
 
     贴屏幕右下角。点正文恢复主窗；点红色 ✕ 直接完全退出（省去去托盘右键退出）；
-    9 秒无操作自动收起。
+    无操作按设置的秒数自动收起，鼠标移开后 0.7 秒快速收起。
     """
 
     restore_requested = Signal()
@@ -602,7 +603,7 @@ class TrayHint(QWidget):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
 
-    def popup(self) -> None:
+    def popup(self, seconds: float = 4.0) -> None:
         """刷新中英文文案，定位到当前屏幕可用区域右下角并显示。"""
         self.title.setText(i18n.t("已最小化到托盘"))
         self.body.setText(i18n.t("双击托盘图标可恢复窗口"))
@@ -615,7 +616,7 @@ class TrayHint(QWidget):
                       geo.bottom() - self.height() - 17)
         self.show()
         self.raise_()
-        self._timer.start(9000)
+        self._timer.start(int(max(1.0, min(30.0, float(seconds)))) * 1000)
 
     def enterEvent(self, e):
         self._timer.stop()
@@ -623,7 +624,8 @@ class TrayHint(QWidget):
 
     def leaveEvent(self, e):
         if self.isVisible():
-            self._timer.start(9000)
+            # 鼠标移开后 0.7 秒即收起，不重新等一整轮
+            self._timer.start(700)
         super().leaveEvent(e)
 
     def hideEvent(self, e):

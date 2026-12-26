@@ -11,8 +11,22 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QObject, Signal
+
 from .. import config
 from .keys import KeyBind
+
+
+class _PowerBus(QObject):
+    changed = Signal(bool)
+
+
+_BUS = _PowerBus()
+
+
+def changed_signal():
+    """总开关状态变化信号（参数为最新开关状态 bool）。"""
+    return _BUS.changed
 
 _KEY = "power_on"
 # 总开关热键默认 F5：F6 连点器 / F7 统一触发 / F8 录制 / F9 回放 / Esc 急停
@@ -53,10 +67,16 @@ def on() -> bool:
 def set_on(value: bool) -> bool:
     """写入并返回最终状态。"""
     state = bool(value)
+    before = on()
     try:
         config.put(_KEY, state)
     except Exception:
         pass
+    if state != before:
+        try:
+            _BUS.changed.emit(state)
+        except RuntimeError:
+            pass
     return state
 
 
@@ -71,4 +91,4 @@ def blocked_reason() -> str:
     是整句中文（截图里「总开关已关闭 · 先点左上角…」）。
     """
     from .. import i18n
-    return i18n.t("总开关已关闭 · 先点左上角「总开关」再开始")
+    return i18n.t("总开关已关闭 · 按 F5 或点右上角「总开关」再开始")

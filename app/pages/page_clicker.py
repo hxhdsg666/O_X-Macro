@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QBoxLayout, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QSizePolicy, QVBoxLayout, QWidget,
@@ -243,6 +243,18 @@ class ClickerPage(ResponsivePage):
         self._refresh_presets()
         self._refresh_summary()
         self._wire_autosave()
+        self._note_timer = QTimer(self)
+        self._note_timer.setSingleShot(True)
+        self._note_timer.setInterval(5000)
+        self._note_timer.timeout.connect(self._refresh_summary)
+        power.changed_signal().connect(self._on_power_changed)
+
+    def _on_power_changed(self, on: bool) -> None:
+        """总开关重新打开时立即清掉拦截提示，恢复正常摘要。"""
+        if on:
+            if hasattr(self, "_note_timer"):
+                self._note_timer.stop()
+            self._refresh_summary()
 
     # ------------------------------------------------------------------
     # 配置存取
@@ -299,7 +311,7 @@ class ClickerPage(ResponsivePage):
         self.state_label = QLabel("已就绪")
         self.state_label.setStyleSheet(
             f"color:{theme.TEXT}; font-family:{theme.DISPLAY};"
-            "font-size:22px; font-weight:600;"
+            "font-size:20px; font-weight:700;"
         )
         status_row.addWidget(self.state_label)
         status_row.addStretch(1)
@@ -691,10 +703,12 @@ class ClickerPage(ResponsivePage):
             unified.put("ack", "")
 
     def _note(self, text: str, error: bool = False) -> None:
-        """摘要行临时换成一句提示；下一次改参数时会被正常摘要盖回去。"""
+        """摘要行临时换成一句提示；改参数或 5 秒后自动恢复，不会一直挂着。"""
         text = i18n.t(text)
         color = theme.DANGER if error else theme.ACCENT
         self.hint_label.setText(f'<span style="color:{color};">{text}</span>')
+        if hasattr(self, "_note_timer"):
+            self._note_timer.start(5000)
 
     def _resume_watcher(self) -> None:
         self.watcher.set_enabled(True)
@@ -702,6 +716,8 @@ class ClickerPage(ResponsivePage):
     def _refresh_summary(self) -> None:
         if not hasattr(self, "rhythm_seg"):
             return
+        if hasattr(self, "_note_timer"):
+            self._note_timer.stop()
         if hasattr(self, "btn_note"):
             self.btn_note.setText(
                 f"{i18n.t('触发')} {self._trigger.label}  ·  Esc {i18n.t('急停')}"
@@ -813,7 +829,7 @@ class ClickerPage(ResponsivePage):
         self.state_label.setText(i18n.t(text))
         self.state_label.setStyleSheet(
             f"color:{theme.TEXT};"
-            f"font-family:{theme.DISPLAY}; font-size:22px; font-weight:600;"
+            f"font-family:{theme.DISPLAY}; font-size:20px; font-weight:700;"
         )
         self.state_led.setStyleSheet(
             f"background:{theme.ACCENT if running else theme.TEXT3};"

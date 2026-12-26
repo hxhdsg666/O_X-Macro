@@ -6,10 +6,13 @@
 ; 需要 Inno Setup 6.7+（自定义向导背景图/配色）。
 
 #define MyAppName "O_X Macro"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "O_X"
 #define MyAppURL "https://github.com/hxhdsg666/O_X-Macro"
 #define MyAppExeName "O_X Macro.exe"
+#ifndef MyOutputBase
+  #define MyOutputBase "O_X_Macro_Setup"
+#endif
 ; 安装向导品牌图（由 packaging/build.py 从本机头像 + 仓库字体生成）
 #ifndef AppAssetsDir
   #define AppAssetsDir "..\app\assets\brand"
@@ -48,7 +51,7 @@ DisableDirPage=no
 DisableWelcomePage=no
 AllowNoIcons=yes
 OutputDir={#AppOutputDir}
-OutputBaseFilename=O_X_Macro_Setup
+OutputBaseFilename={#MyOutputBase}
 Compression=lzma2/max
 SolidCompression=yes
 ; ---- 外观：铝灰 + 石墨品牌卡（Inno Setup 6.7+）----
@@ -69,17 +72,25 @@ ArchitecturesInstallIn64BitMode=x64compatible arm64
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "lang\ChineseSimplified.isl"
 
+; 快捷方式与启动任务由自绘安装前端按用户勾选传入 /TASKS=
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:ExtraGroup}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:ExtraGroup}"
+Name: "startmenuicon"; Description: "{cm:StartMenuDesc}"; GroupDescription: "{cm:ExtraGroup}"
 Name: "autostart"; Description: "{cm:AutoStartDesc}"; GroupDescription: "{cm:ExtraGroup}"
+Name: "taskbarpin"; Description: "{cm:TaskbarDesc}"; GroupDescription: "{cm:ExtraGroup}"; Flags: unchecked
 
 [Files]
 Source: "{#AppBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:AppShortcutComment}"
+; Comment 会写入 .lnk 的 IShellLink Description，鼠标悬停桌面图标时作为介绍气泡显示
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:AppShortcutComment}"; Tasks: startmenuicon
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:AppShortcutComment}"; Tasks: desktopicon
+Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:AppShortcutComment}"; Tasks: taskbarpin
+
+[Dirs]
+Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"; Tasks: taskbarpin; Flags: uninsneveruninstall
 
 [Registry]
 ; 开机自启动：与设置页开关读写同一处（HKCU Run），卸载时自动清掉
@@ -101,12 +112,16 @@ chinesesimplified.FinishedLabel=O_X 宏 已安装完成。宏、设置、AI 会�
 [CustomMessages]
 english.ExtraGroup=Shortcuts and startup
 english.AutoStartDesc=Start O_X Macro automatically when I sign in to Windows
+english.StartMenuDesc=Create a Start Menu shortcut
+english.TaskbarDesc=Add a shortcut to the taskbar
 english.VisitProject=Open the GitHub project page
-english.AppShortcutComment=Local macro studio
+english.AppShortcutComment=O_X Macro - Local macro studio: record and replay, auto-click, script library and AI macros. Everything stays on this device.
 chinesesimplified.ExtraGroup=快捷方式与启动
 chinesesimplified.AutoStartDesc=开机自动启动 O_X 宏（登录 Windows 后自动运行）
+chinesesimplified.StartMenuDesc=创建开始菜单快捷方式
+chinesesimplified.TaskbarDesc=添加任务栏快捷方式
 chinesesimplified.VisitProject=打开 GitHub 项目主页
-chinesesimplified.AppShortcutComment=本机宏工作室
+chinesesimplified.AppShortcutComment=O_X 宏 · 本机鼠标宏工作室｜录制回放 · 连点器 · 脚本库 · AI 生成宏，全部在本机完成
 
 [Code]
 { 欢迎页：按语言直接写品牌标题与多行简介（默认文案只有一句，放不下品牌介绍）。

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from .. import __release_name__, __version__, config, i18n, sysdlg, theme
 from ..core import autostart, backup, feedback, hotkeys, power, unified
-from ..widgets import Card, LineTabs, Segmented, SliderRow, Switch, hline, icon_badge
+from ..widgets import Card, LineTabs, NumberBox, Segmented, SliderRow, Switch, hline, icon_badge
 from ._common import (BindField, form_row, form_row_wide, left_output_guard,
                        ruled, switch_row)
 from .page_wallpaper import WallpaperSettings
@@ -134,7 +134,7 @@ class ThemeSwatch(QWidget):
         # 名称
         f = QFont(theme.FONT.strip('"'))
         f.setPixelSize(11)
-        f.setWeight(QFont.DemiBold if self._selected else QFont.Medium)
+        f.setWeight(QFont.Bold if self._selected else QFont.Normal)
         p.setFont(f)
         p.setPen(QColor(t.text))
         # 主题名是自绘文字，i18n 遍历控件树翻不到；英文直接用主题自带
@@ -346,8 +346,23 @@ class SettingsPage(QWidget):
         self.sw_tray.toggled.connect(self._on_tray_toggled)
         rb.addWidget(_form_row("最小化到托盘",
                                "点右上角 ✕ 或最小化都收进托盘，"
-                               "用托盘菜单「退出」才真正关闭",
+                               "右下角小窗点红叉即可完全退出",
                                self.sw_tray))
+        rb.addWidget(hline())
+
+        # 托盘提示小窗：可关闭，也可改显示秒数（单位 s）
+        self.sw_tray_hint = Switch(bool(config.get("tray_hint_enabled", True)))
+        self.sw_tray_hint.toggled.connect(self._on_tray_hint_enabled)
+        rb.addWidget(_form_row("托盘提示小窗",
+                               "最小化时右下角提示，红叉点一下即可完全退出",
+                               self.sw_tray_hint))
+        rb.addWidget(hline())
+        self.num_tray_hint_seconds = NumberBox(
+            float(config.get("tray_hint_seconds", 4)), unit="s",
+            minimum=1, maximum=30, step=1, decimals=0)
+        self.num_tray_hint_seconds.valueChanged.connect(self._on_tray_hint_seconds)
+        rb.addWidget(_form_row("提示显示时长", "无人操作时自动收起，单位秒；鼠标移开后快速收起",
+                               self.num_tray_hint_seconds))
         rb.addWidget(hline())
 
         self.sw_restore = Switch(feedback.on("restore_after_play"))
@@ -731,6 +746,12 @@ class SettingsPage(QWidget):
             self.sw_autostart.blockSignals(True)
             self.sw_autostart.setChecked(not bool(on), animate=True)
             self.sw_autostart.blockSignals(False)
+
+    def _on_tray_hint_enabled(self, on: bool) -> None:
+        config.put("tray_hint_enabled", bool(on))
+
+    def _on_tray_hint_seconds(self, value: float) -> None:
+        config.put("tray_hint_seconds", int(max(1, min(30, round(float(value))))))
 
     def _save(self, key: str, value) -> None:
         feedback.put(key, value)

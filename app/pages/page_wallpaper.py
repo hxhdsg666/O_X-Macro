@@ -452,7 +452,7 @@ class WallpaperSettings(QWidget):
         box = QVBoxLayout()
         box.setSpacing(2)
         t = QLabel(title)
-        t.setStyleSheet(f"color:{theme.TEXT}; font-size:13px; font-weight:500;")
+        t.setStyleSheet(f"color:{theme.TEXT}; font-size:13px; font-weight:400;")
         box.addWidget(t)
         if hint:
             d = QLabel(hint)

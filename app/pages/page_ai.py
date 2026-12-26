@@ -1284,7 +1284,8 @@ class AIPage(QWidget):
         self.btn_env_toggle.setCheckable(True)
         self.btn_env_toggle.toggled.connect(self._toggle_env_detail)
         th.addWidget(self.btn_env_toggle)
-        self.btn_memory = _mkbtn("记忆与偏好", "ghost", 26, 96)
+        self.btn_memory = _mkbtn("记忆与偏好", "ghost", 26,
+                                 152 if i18n.is_en() else 96)
         self.btn_memory.clicked.connect(self._open_memory)
         th.addWidget(self.btn_memory)
 
@@ -1315,11 +1316,12 @@ class AIPage(QWidget):
         g.setHorizontalSpacing(12)
         g.setVerticalSpacing(6)
         self.ed_env: dict[str, QLineEdit] = {}
+        cols = 2 if i18n.is_en() else 4
         for i, (key, title, _readonly) in enumerate(ENV_FIELDS):
-            col = (i % 4) * 2
-            row = i // 4
+            col = (i % cols) * 2
+            row = i // cols
             lab = QLabel(title)
-            lab.setFixedWidth(58)
+            lab.setFixedWidth(128 if i18n.is_en() else 58)
             lab.setStyleSheet(f"color:{theme.TEXT2}; font-size:11px;")
             ed = QLineEdit()
             ed.setStyleSheet(_field_style())
@@ -1328,8 +1330,8 @@ class AIPage(QWidget):
             self.ed_env[key] = ed
             g.addWidget(lab, row, col)
             g.addWidget(ed, row, col + 1)
-        for col in (1, 3, 5, 7):
-            g.setColumnStretch(col, 1)
+        for c in range(cols):
+            g.setColumnStretch(c * 2 + 1, 1)
         dv.addWidget(grid)
 
         row = QWidget()
@@ -1339,6 +1341,10 @@ class AIPage(QWidget):
         self.btn_detect = _mkbtn("重新检测")
         self.btn_detect.clicked.connect(lambda: self._refresh_env(save=True))
         h.addWidget(self.btn_detect)
+
+        self.btn_env_pick = _mkbtn("选择窗口")
+        self.btn_env_pick.clicked.connect(self._pick_env_window)
+        h.addWidget(self.btn_env_pick)
 
         self.btn_env_save = _mkbtn("保存修正到记忆", "primary")
         self.btn_env_save.clicked.connect(self._save_env_corrections)
@@ -1366,7 +1372,10 @@ class AIPage(QWidget):
             "收起电脑环境字段" if on else "查看并修正检测不准确的环境信息"))
         dlg = getattr(self, "env_dlg", None)
         if dlg is not None:
-            dlg.resize(720, 300 if on else 124)
+            if on:
+                dlg.resize(720, 430 if i18n.is_en() else 300)
+            else:
+                dlg.resize(720, 124)
 
     def _env_summary_text(self) -> str:
         info = self._info or {}
@@ -1439,6 +1448,31 @@ class AIPage(QWidget):
         self._info = ai.memory_env(auto)
         self._refresh_env(save=False)
         self._status_message(f"环境修正已写入记忆（{len(overrides)} 项）", "ok")
+
+    def _pick_env_window(self) -> None:
+        """选一个窗口做环境检测：写入「当前窗口」和客户区矩形，并同步到记忆。"""
+        from ..core.appinfo import window_geometry
+        from ..core.winput import foreground_window
+        from ..dialogs import WindowPicker
+
+        fg = foreground_window()
+        dlg = WindowPicker(self.env_dlg, hotkey_foreground=fg,
+                           title="选择检测窗口")
+        if dlg.exec() != WindowPicker.Accepted or dlg.result_info is None:
+            return
+        info = dlg.result_info
+        overrides = dict(ai.memory().get("env_overrides") or {})
+        name = info.process or info.title
+        if name:
+            overrides["foreground"] = name
+        gx, gy, gw, gh = window_geometry(info.hwnd)
+        if gw > 0 and gh > 0:
+            overrides["game_window"] = f"{gx},{gy} {gw}x{gh}"
+        ai.set_env_overrides(overrides)
+        self._refresh_env(save=False)
+        self._status_message(
+            i18n.t(f"已检测窗口 {name} · 客户区 {gw}x{gh}"
+                   if gw > 0 and gh > 0 else f"已检测窗口 {name}"), "ok")
 
     def _reset_env_corrections(self) -> None:
         ai.set_env_overrides({})
@@ -2873,7 +2907,7 @@ class AIPage(QWidget):
         warnings = report["warnings"]
         if warnings:
             summary += "\n注意：" + "；".join(warnings)
-        self.lb_inspect.setText(summary)
+        self.lb_inspect.setText(i18n.t(summary))
         self.lb_inspect.setStyleSheet(
             f"color:{theme.WARN if warnings else theme.ACCENT};"
             "font-size:11px; background:transparent;"
@@ -3337,6 +3371,7 @@ class AIPage(QWidget):
         """步骤事件先落盘再上屏，重启/切页后仍能看到执行过程。"""
         if not self._is_current_generation():
             return
+        text = i18n.t(str(text))
         _ACTIVE_GENERATION.setdefault("steps", []).append(str(text))
         stream = getattr(self, "chat_stream", None)
         if stream is not None:
