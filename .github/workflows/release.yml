@@ -10,13 +10,19 @@ on:
         description: 'Release tag to publish assets to'
         required: true
         default: 'v1.0.0'
+      source_run_id:
+        description: 'Optional: reuse build artifacts from an existing workflow run ID (skip rebuild)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
     name: ${{ matrix.label }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.source_run_id == '' }}
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.optional }}
     strategy:
@@ -96,16 +102,32 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download current run artifacts
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.source_run_id == '' }}
+        uses: actions/download-artifact@v4
         with:
           path: dist
+          # 平铺下载，避免每个 artifact 生成同名子目录导致 sha256sum 命中目录报错
+          merge-multiple: true
+
+      - name: Download artifacts from source run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
 
       - name: Generate checksums
         run: |
           cd dist
-          # 先写到 dist 外部，避免把空的 SHA256SUMS.txt 自身算进去；
-          # 按文件名输出，不带 ./<artifact-name>/ 前缀
-          find . -type f -printf '%f\0' | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS.txt"
+          # 只对当前目录普通文件算哈希，先写外部临时文件避免把 SHA256SUMS.txt 自身算进去
+          for f in *; do
+            if [ -f "$f" ] && [ "$f" != "SHA256SUMS.txt" ]; then
+              sha256sum "$f"
+            fi
+          done > "$RUNNER_TEMP/SHA256SUMS.txt"
           mv "$RUNNER_TEMP/SHA256SUMS.txt" ./SHA256SUMS.txt
           cat SHA256SUMS.txt
 
