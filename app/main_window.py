@@ -21,10 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from . import __release_name__, __version__, config, i18n, icons, theme
-from .core import backup, feedback, hotkeys, power, qtguard, unified
+from .core import backup, estop, feedback, hotkeys, power, qtguard, unified
 from .core import wallpaper as wallpaper_core
 from .core.recorder import BindWatcher
-from .dialogs import Toast, TrayHint
+from .core.keys import KeyBind
+from .dialogs import CornerNotice, Toast, TrayHint
 from .wallpaper_view import WallpaperLayer
 from .pages._common import mono
 from .pages.page_ai import AIPage
@@ -184,6 +185,7 @@ class MainWindow(QWidget):
         self._ws_seq = 0
         self._multi_menu: QMenu | None = None
         self._tray_hint = None
+        self._corner_notice: CornerNotice | None = None
 
         # 壁纸层：直接挂在 MainWindow 上而不是 Root 里，这样换肤重建
         # Root / 各页面时它不会被销毁，播放状态也不中断。
@@ -450,6 +452,15 @@ class MainWindow(QWidget):
         self._rescue.triggered.connect(self._on_rescue)
         self._rescue.start()
 
+        # 全局急停（默认 Esc，可在设置里改绑）：常驻全局监听，无论在哪个软件
+        # 前台、哪一页在跑都能立刻全停。主窗前台也由它处理，不再另挂重复 QShortcut。
+        self._estop_watcher = BindWatcher({"estop": estop.hotkey()})
+        self._estop_watcher.matched.connect(lambda _name: self._global_estop())
+        try:
+            self._estop_watcher.start()
+        except Exception:                       # noqa: BLE001
+            pass
+
     def _sync_unified(self) -> None:
         if not hasattr(self, "_uni_watcher"):
             return
@@ -536,13 +547,43 @@ class MainWindow(QWidget):
         if unified.includes("macro", scope):
             self.page_macro.soft_stop(resume)
 
+    def _sync_estop_hotkey(self) -> None:
+        """急停键改绑后更新常驻全局监听，并刷新脚本库保留热键（不懒加载页面）。"""
+        watcher = getattr(self, "_estop_watcher", None)
+        if watcher is not None:
+            watcher.set_binds({"estop": estop.hotkey()})
+            watcher.set_enabled(True)
+        self._sync_reserved_hotkeys_safe()
+
+    def _sync_reserved_hotkeys_safe(self) -> None:
+        """只同步已经建好的页面，避免在信号回调里触发 __getattr__ 懒加载整页。"""
+        pm = self.__dict__.get("page_macro")
+        ps = self.__dict__.get("page_scripts")
+        if pm is not None and ps is not None:
+            try:
+                ps.set_reserved_hotkeys(pm.reserved_tokens())
+            except Exception:
+                pass
+
+    def _on_guard_capture(self, on: bool) -> None:
+        """任意「绑定键位」捕获期间，临时让开常驻的总开关与急停监听。
+
+        只动这两个 watcher，不调 _on_unified_capture，避免宏页/连点页捕获
+        信号进来时重复调用它们自己的 _suspend_watchers 造成状态打架。
+        """
+        for attr in ("_power_watcher", "_estop_watcher"):
+            w = getattr(self, attr, None)
+            if w is not None:
+                try:
+                    w.set_enabled(not on)
+                except Exception:
+                    pass
+
     def _on_unified_capture(self, on: bool) -> None:
         """绑定新键时先把全局监听都停一下，免得按下即触发。"""
         self._uni_watcher.set_enabled(not on and unified.enabled())
-        # 总开关监听常驻，但捕获键位时必须让开，否则正在绑的键会立刻切换开关
-        pw = getattr(self, "_power_watcher", None)
-        if pw is not None:
-            pw.set_enabled(not on)
+        # 总开关与急停监听常驻，但捕获键位时必须让开
+        self._on_guard_capture(on)
         if on:
             self.page_macro._suspend_watchers()
             self.page_clicker.watcher.set_enabled(False)
@@ -578,15 +619,13 @@ class MainWindow(QWidget):
                         fn()
                 except Exception:
                     pass
-            msg, kind = "总开关已关闭 · 所有开始键暂停，停止键仍可用", "warn"
+            title, msg, kind = "总开关已关闭", "所有开始键暂停，停止键仍可用", "warn"
         else:
-            msg, kind = "总开关已开启 · 开始键恢复", "ok"
-        # 窗口收在托盘里时 toast 挂在一个隐藏窗口上，用户根本看不见，
-        # 这种情况改用系统气泡。
-        if self.isVisible():
-            self._toast_msg(msg, kind)
-        else:
-            self._tray_notify(i18n.t("总开关"), i18n.t(msg))
+            title, msg, kind = "总开关已开启", "开始键恢复可用", "ok"
+        # 提示统一走与「最小化到托盘」同款的右下角自绘小窗：贴在屏幕右下角、
+        # 不抢焦点、按设置秒数自动收起。设置里关掉「总开关提示」就完全不弹。
+        if power.hint_enabled():
+            self._show_corner_notice(title, msg, kind)
 
     def _on_rescue(self) -> None:
         """全局 Alt+回车。只在真的有东西在跑时才响应 ——
@@ -635,6 +674,18 @@ class MainWindow(QWidget):
             self._toast = Toast(self)
         self._toast.show_message(text, kind)
 
+    def _show_corner_notice(self, title: str, body: str, kind: str = "ok") -> None:
+        """弹与最小化提示同款的右下角小窗（单例复用，绝不抢焦点、不崩主流程）。"""
+        try:
+            notice = getattr(self, "_corner_notice", None)
+            if notice is None:
+                notice = CornerNotice()
+                self._corner_notice = notice
+            seconds = float(config.get("tray_hint_seconds", 4) or 4)
+            notice.popup(title, body, kind=kind, seconds=seconds)
+        except Exception:
+            pass
+
     def closeEvent(self, e):
         # 默认「点右上角 ✕ 收进托盘」：这工具是常驻型的，误关一次就得重开，
         # 而托盘图标一直都在，收起来比退出更符合预期。
@@ -652,6 +703,12 @@ class MainWindow(QWidget):
         hint = getattr(self, "_tray_hint", None)
         if hint is not None:
             hint.hide()
+        cnotice = getattr(self, "_corner_notice", None)
+        if cnotice is not None:
+            try:
+                cnotice.hide()
+            except Exception:
+                pass
         # 关窗时必须把各页的引擎 / 录制器 / 浮条一起收掉。
         # 以前只停了主窗自己的两个监听：录制中关窗会留下一个可见的 HUD 顶层窗口，
         # Qt 认为还有窗口开着，进程就带着全局监听在后台继续跑。
@@ -674,6 +731,7 @@ class MainWindow(QWidget):
                     pass
         for fn in (getattr(self, "_uni_watcher", None),
                    getattr(self, "_power_watcher", None),
+                   getattr(self, "_estop_watcher", None),
                    getattr(self, "_rescue", None)):
             if fn is not None:
                 try:
@@ -1077,6 +1135,9 @@ class MainWindow(QWidget):
         """把页面信号接到主窗。分帧构建时按页接线。"""
         if index == 0:
             page.engine_toggled.connect(self._on_engine_toggled)
+            for fld in (page.trigger_field, page.output_field):
+                fld.capture_started.connect(lambda: self._on_guard_capture(True))
+                fld.capture_finished.connect(lambda: self._on_guard_capture(False))
         elif index == 1:
             page.record_toggled.connect(self._on_record_toggled)
             page.macro_saved.connect(self._on_macro_saved)
@@ -1086,6 +1147,9 @@ class MainWindow(QWidget):
             page.binds_changed.connect(self._sync_foot_keys)
             page.binds_changed.connect(self._sync_reserved_hotkeys)
             page.title_hint.connect(self._on_title_hint)
+            for fld in (page.rec_bind, page.play_bind, page.stop_bind):
+                fld.capture_started.connect(lambda: self._on_guard_capture(True))
+                fld.capture_finished.connect(lambda: self._on_guard_capture(False))
         elif index == 2:
             page.script_picked.connect(self._on_script_picked)
             page.pick_cancelled.connect(self._on_pick_cancelled)
@@ -1103,6 +1167,7 @@ class MainWindow(QWidget):
             page.unified_changed.connect(self._sync_unified)
             page.unified_capture.connect(self._on_unified_capture)
             page.power_hotkey_changed.connect(self._sync_power_hotkey)
+            page.estop_hotkey_changed.connect(self._sync_estop_hotkey)
             page.restore_requested.connect(self._restore_backup)
             page.wallpaper_changed.connect(self._apply_wallpaper)
             page.wallpaper_error.connect(
@@ -1173,14 +1238,18 @@ class MainWindow(QWidget):
             root = getattr(self, "_root", None)
             if root is None:
                 return
+            # 每次配置变化递增代号：延后执行的 QSS 清空若已过期就跳过，
+            # 避免「停用后立刻再启用」时被上一轮残留的清空覆盖。
+            gen = getattr(self, "_wp_css_gen", 0) + 1
+            self._wp_css_gen = gen
             enabled = bool(cfg.get("enabled")) and bool(cfg.get("current"))
             if not enabled:
-                # 只在「之前确实铺过壁纸样式」时才清空。
-                # setStyleSheet 会遍历整棵控件树重算样式（实测 100~500ms），
-                # 壁纸本来就没开的时候每次点击都白跑一遍，就是「点啥都卡」。
+                # setStyleSheet 会遍历整棵控件树重算样式（实测 100~500ms）。
+                # 播放中点「停用」时先让点击与壁纸隐藏立刻生效，QSS 恢复
+                # 投递到下一轮事件循环，彻底避免「点了停用直接卡死」。
                 if getattr(self, "_wallpaper_css", None) is not None:
-                    root.setStyleSheet("")     # 恢复 QSS 里的 @BG@
                     self._wallpaper_css = None
+                    QTimer.singleShot(16, lambda: self._clear_wallpaper_css(gen))
                 return
             # scrim = 遮罩浓度(0~1)：0 时 Root 全透明（壁纸完全透出来），
             # 越大遮罩越重。旧版写成了 1-scrim，方向正好反了：
@@ -1253,6 +1322,18 @@ class MainWindow(QWidget):
                 self.wallpaper.setVisible(False)
             except Exception:
                 pass
+
+    def _clear_wallpaper_css(self, gen: int) -> None:
+        """延后恢复 Root 样式；若期间壁纸又被启用则跳过，避免样式被覆盖。"""
+        if getattr(self, "_wp_css_gen", 0) != gen:
+            return
+        root = getattr(self, "_root", None)
+        if root is None:
+            return
+        try:
+            root.setStyleSheet("")     # 恢复 QSS 里的 @BG@
+        except RuntimeError:
+            pass
 
     def set_boot_content_visible(self, visible: bool) -> None:
         """启动动画期间把窗口内容整体藏起来 / 放回来。
@@ -1645,9 +1726,8 @@ class MainWindow(QWidget):
                     pass
 
     def _sync_reserved_hotkeys(self) -> None:
-        """把录制/回放/停止/统一触发的键同步给脚本库，保存热键前先查冲突。"""
-        if hasattr(self, "page_scripts") and hasattr(self, "page_macro"):
-            self.page_scripts.set_reserved_hotkeys(self.page_macro.reserved_tokens())
+        """把录制/回放/停止/统一触发/急停/总开关的键同步给脚本库（不触发懒加载）。"""
+        self._sync_reserved_hotkeys_safe()
 
     def _wrap_scroll(self, page: QWidget) -> QWidget:
         sa = QScrollArea()
@@ -2067,20 +2147,70 @@ class MainWindow(QWidget):
             self._set_state("空闲", False)
 
     def _bind_shortcuts(self) -> None:
-        # 连点器的触发键走全局监听（连点器页自带的 TriggerWatcher），
-        # 这里只保留录制相关的窗口级热键，避免同一个键被处理两次
-        QShortcut(QKeySequence("Esc"), self, activated=self._hotkey_estop)
+        # 连点器的触发键走 TriggerWatcher，急停走常驻 _estop_watcher（全局钩子，
+        # 主窗前台同样生效，且跟随设置改绑）。这里不再挂写死 Esc 的 QShortcut，
+        # 否则急停改绑后按 Esc 仍会触发急停，或同一次急停被执行两遍。
+        pass
 
     def _hotkey_record(self) -> None:
         self.page_macro.toggle_record()
 
     def _hotkey_estop(self) -> None:
-        busy = (self.page_macro.is_playing()
-                or self.page_macro.recorder.is_recording()
-                or self.page_clicker.is_running()
-                or self.page_scripts.is_playing())
-        self.page_macro.stop_all()
-        self.page_clicker.emergency_stop()
-        # 空闲时按 Esc 只是普通按键，不该把状态栏改成「已急停」
+        self._global_estop()
+
+    def _global_estop(self) -> None:
+        """全局急停：立即停掉所有宏录制/回放（含准备阶段）、脚本库回放与连点。
+
+        用 __dict__.get 取已建好的页面，绝不为了急停去懒加载构造新页面。
+        不抢焦点、不弹主窗口，只更新状态栏、给一声短提示音，并按设置弹右下角小窗。
+        """
+        pages = self.__dict__
+        pm = pages.get("page_macro")
+        ps = pages.get("page_scripts")
+        pc = pages.get("page_clicker")
+        busy = False
+        stopped_labels: list[str] = []
+
+        def _flag(fn) -> bool:
+            try:
+                return bool(fn())
+            except Exception:                   # noqa: BLE001
+                return False
+
+        if pm is not None:
+            if _flag(lambda: pm.recorder.is_recording()):
+                stopped_labels.append("宏录制任务")
+            if _flag(lambda: pm.is_playing() or pm._prep.is_busy()):
+                stopped_labels.append("宏回放任务")
+        if ps is not None and _flag(lambda: ps.is_playing() or ps._prep.is_busy()):
+            stopped_labels.append("脚本库回放")
+        if pc is not None and _flag(lambda: pc.is_running()):
+            stopped_labels.append("自动连点")
+
+        for target, method in ((pm, "stop_all"), (ps, "stop_playback"),
+                               (pc, "emergency_stop")):
+            fn = getattr(target, method, None) if target is not None else None
+            if fn is not None:
+                try:
+                    fn()
+                except Exception:               # noqa: BLE001
+                    pass
+        busy = bool(stopped_labels)
+        # 空闲时按急停键只是普通按键，不该把状态栏改成「已急停」也不弹提示
         if busy:
-            self._set_state("已急停", False)
+            try:
+                self._set_state("已急停", False)
+            except Exception:                   # noqa: BLE001
+                pass
+            try:
+                feedback.play("stop")
+            except Exception:                   # noqa: BLE001
+                pass
+            if estop.hint_enabled():
+                show_fn = getattr(self, "_show_corner_notice", None)
+                if callable(show_fn):
+                    try:
+                        items = " · ".join(stopped_labels) or "全部运行任务"
+                        show_fn("已急停", f"已停止：{items}", "estop")
+                    except Exception:           # noqa: BLE001
+                        pass

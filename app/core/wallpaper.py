@@ -700,7 +700,15 @@ def remove_path(path: str, hard: bool = False) -> bool:
         mapping.pop(path, None)
         cur[key] = mapping
     if cur.get("current") == path:
-        cur["current"] = library[0] if library else ""
+        # 回退到「可见且文件仍在」的壁纸，绝不能指到已隐藏或已删除的路径：
+        # 否则播放层会继续加载一张列表里已经看不到的视频，甚至反复重试卡住界面。
+        hidden_set = set(hidden)
+        fallback = next(
+            (p for p in library if p not in hidden_set and Path(p).is_file()), ""
+        )
+        cur["current"] = fallback
+        if not fallback:
+            cur["enabled"] = False
     return save(cur)
 
 

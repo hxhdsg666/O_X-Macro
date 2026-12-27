@@ -84,11 +84,16 @@ def toggle() -> bool:
     return set_on(not on())
 
 
-def blocked_reason() -> str:
-    """被总开关拦住时给用户看的一句话。跟随界面语言。
+def hint_enabled() -> bool:
+    """切换总开关时是否弹右下角提示小窗（可在设置里关掉）。"""
+    return bool(config.get("power_hint_enabled", True))
 
-    以前这里直接返回中文常量，英文模式下按开始键弹出来的
-    是整句中文（截图里「总开关已关闭 · 先点左上角…」）。
-    """
+
+def set_hint_enabled(on: bool) -> None:
+    config.put("power_hint_enabled", bool(on))
+
+
+def blocked_reason() -> str:
+    """被总开关拦住时给用户看的一句话。跟随界面语言与实际绑定键位。"""
     from .. import i18n
-    return i18n.t("总开关已关闭 · 按 F5 或点右上角「总开关」再开始")
+    return i18n.t(f"总开关已关闭 · 按 {hotkey().label} 或点右上角「总开关」再开始")

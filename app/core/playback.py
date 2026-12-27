@@ -31,6 +31,10 @@ DEFAULT = {
     "trim": True,
     "gap_ms": 0,
     "loop": False,
+    # 后台投递（PostMessage 不抢鼠标）：默认关闭。
+    # QQ / 微信 / 浏览器等现代程序对后台消息支持很差，默认走「激活目标窗口
+    # 到前台 + 真实键鼠输入」才能稳定点到聊天框并打出字。
+    "background": False,
 }
 
 
@@ -59,6 +63,7 @@ def _clean(data) -> dict:
     except (TypeError, ValueError):
         pass
     out["loop"] = bool(data.get("loop", DEFAULT["loop"]))
+    out["background"] = bool(data.get("background", DEFAULT["background"]))
     return out
 
 
@@ -91,6 +96,9 @@ def opts(**overrides) -> dict:
 
     overrides 里的值优先，用于临时覆盖某一次播放（例如单条宏
     单独设置速度），不写回全局。
+    注意：background（后台投递开关）不放进返回字典，因为它不是
+    Player.play() 的参数；调用方用 load()["background"] 读取后走
+    target_exec.PlayPreparer 统一处理。
     """
     data = load()
     out = {

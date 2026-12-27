@@ -174,7 +174,7 @@ TEXT = {
     '对比度': 'Contrast',
     '饱和度': 'Saturation',
     '模糊': 'Blur',
-    '播放': 'Playback',
+    '播放': 'Play',
     '播放倍速': 'Playback Rate',
     '帧率上限': 'FPS Cap',
     '启动暂停': 'Start Paused',
@@ -316,6 +316,7 @@ TEXT = {
     '回放说明': 'Playback Notes',
     '回放键': 'Playback Key',
     '图片 / GIF / 视频只存在本机，不会上传': 'Images / GIF / video stay local',
+    '仅存本机，不会上传': 'Local only, never uploaded',
     '填充与镜像': 'Fit & Mirror',
     '壁纸不透明度': 'Wallpaper Opacity',
     '壁纸模糊': 'Wallpaper Blur',
@@ -324,7 +325,7 @@ TEXT = {
     '实际频率': 'Actual Rate',
     '导出选中': 'Export Selected',
     '屏幕顶部显示「等待开始 / 录制中」': 'Show "Waiting / Recording" on top',
-    '展开修正': 'Expand Fix',
+    '展开修正': 'Edit Details',
     '左键按下  (960, 540)': 'Left Down (960, 540)',
     '已注入上下文 · 6 项': 'Context injected · 6 items',
     '已点击': 'Clicked',
@@ -379,12 +380,13 @@ TEXT = {
     '紧急停止': 'Emergency Stop',
     '脚本内容（可直接修改）': 'Script (editable)',
     '自动找 Steam 创意工坊 / WE 项目，只读扫描': 'Auto-find Steam Workshop / WE projects (read-only)',
+    '只读扫描本机 Steam / WE 项目': 'Read-only scan of local Steam / WE projects',
     '获取模型': 'Fetch Models',
     '虚化壁纸本身': 'Blur Wallpaper',
     '虚拟桌面': 'Virtual Desktop',
     '视频与 GIF 的播放控制': 'Video & GIF playback',
     '视频壁纸的音轨可以按需开启': 'Enable video audio track',
-    '记忆与偏好': 'Memory & Preferences',
+    '记忆与偏好': 'Memory',
     '跳过第一个动作前的等待': 'Skip leading idle',
     '轮播换壁纸时的过场': 'Rotation transition',
     '输出：全部': 'Output: All',
@@ -512,6 +514,58 @@ TEXT = {
     '恢复窗口': 'Restore Window',
     '退出程序': 'Quit',
     '界面语言': 'Language',
+    '键盘与鼠标按键都能绑': 'Bind keyboard or mouse keys',
+    '已锁定': 'Locked',
+    '还没有预设': 'No presets yet',
+    '点下面的「屏幕取点」，去屏幕上点一个位置': 'Use Pick Point below to choose a location on screen',
+
+    # ---- 急停改绑 / 总开关与急停右下角提示 / 预览展开收起 ----
+    '急停键': 'Emergency Stop',
+    '急停键位': 'Emergency Stop Hotkey',
+    '绑定急停键': 'Bind emergency stop key',
+    '按下立即急停所有任务；按 Esc 可直接绑回 Esc':
+        'Press to emergency-stop everything; press Esc to bind Esc directly',
+    '全局立即急停所有宏与连点任务，默认 Esc，可改绑':
+        'Stop all macros and auto-clicking anywhere; default Esc, rebindable',
+    '取消绑定': 'Cancel Binding',
+    '支持键盘与鼠标键 · Esc 作为绑定键，取消请点下方按钮':
+        'Keyboard & mouse supported · Esc binds as a key; use button below to cancel',
+    '总开关提示': 'Power Switch Hint',
+    '切换总开关时在屏幕右下角弹出提示小窗，与最小化提示同款':
+        'Show a bottom-right card when toggling Power, same style as the minimize hint',
+    '急停提示': 'Emergency Stop Hint',
+    '按急停键停下任务时在屏幕右下角弹出已急停提示，不抢焦点':
+        "Show a bottom-right 'Stopped' card when tasks are halted; never steals focus",
+    '最小化 / 总开关 / 急停提示共用；无人操作自动收起，移开鼠标快速收起':
+        'Shared by minimize / Power / emergency stop hints; auto-hides, hides fast on mouse leave',
+    '打开后可以把任意键绑到多个功能上；急停键仍受保护，不能被其它功能占用':
+        'Allow binding the same key to multiple actions; emergency stop key stays protected',
+    '已允许键位冲突：撞键不再拦截，全局急停键仍受保护':
+        "Key conflicts allowed: duplicate keys won't be blocked, emergency stop stays protected",
+    '总开关已关闭': 'Power Turned Off',
+    '总开关已开启': 'Power Turned On',
+    '所有开始键暂停，停止键仍可用': 'All start keys are paused; stop keys still work',
+    '开始键恢复可用': 'Start keys are active again',
+    '已急停': 'Emergency Stopped',
+    '宏录制任务': 'Macro recording',
+    '宏回放任务': 'Macro playback',
+    '脚本库回放': 'Script playback',
+    '自动连点': 'Auto-clicker',
+    '全部运行任务': 'all running tasks',
+    '关闭提示': 'Close',
+    '关闭这条提示（不会退出软件）': 'Close this notice (does not quit the app)',
+    '鼠标中键': 'Middle Click',
+    '鼠标侧键 1': 'Mouse Side 1',
+    '鼠标侧键 2': 'Mouse Side 2',
+    '空格': 'Space',
+    '回车': 'Enter',
+    '退格': 'Backspace',
+    '收起预览 · 只看前 10 条': 'Collapse · Show first 10',
+    '点击收起预览，只看前 10 条': 'Collapse and show only the first 10 events',
+    '点击展开查看全部事件，在框内上下滚动查看':
+        'Click to show all events; scroll up and down inside this list',
+    '录制、回放都能立刻中断（按 Esc 可绑回 Esc）':
+        'Interrupt recording or playback instantly (press Esc to bind Esc)',
 }
 
 # 英文模式下的窗口标题映射
@@ -530,6 +584,17 @@ TITLE = {
 # 例：{"目标 {*} · 按 <b>{*}</b> 进入待命，再按一次才开始录制":
 #      "Target {0} · press <b>{1}</b> to arm, press again to record"}
 PHRASES = {
+    # ---- 坐标预设状态行（全角括号曾导致英文模式下只翻出半句）----
+    "● 已锁定 {*}（{*}, {*}）": "● Locked {0} ({1}, {2})",
+    # ---- 目标窗口回放准备错误（找不到窗口时禁止静默全局乱打）----
+    "找不到目标窗口「{*}」，已取消回放，避免误操作当前前台软件。请打开目标窗口或重新选择目标。":
+        "Target window '{0}' not found. Playback cancelled to avoid clicking the wrong app. Open the target or pick another window.",
+    "目标窗口「{*}」已关闭，回放已停止。":
+        "Target window '{0}' was closed. Playback stopped.",
+    "目标窗口「{*}」未能切到前台，已取消回放。若对方以管理员身份运行，请右键「以管理员身份运行」本软件后重试。":
+        "Could not bring '{0}' to foreground. Playback cancelled. If it runs as admin, run this app as admin too.",
+    "回放前焦点被其它弹窗抢占，已取消本次回放。":
+        "Focus was taken by another popup before playback; playback cancelled.",
     # ---- 通用 / 主窗 ----
     "已完成 · 用时 {*}": "Done · {0}",
     "已缓存 {*} 个模型，点右侧箭头选择": "{0} models cached; pick one from the list",
@@ -844,7 +909,21 @@ PHRASES = {
         "Clear the basics and all key facts? Environment fixes will be undone too.",
     "获取模型中…": "Fetching models…",
     "测速中…": "Testing…",
-    "收起修正": "Collapse",
+    "收起修正": "Hide Details",
+    "录制与回放共用": "For record & play",
+    "选定目标窗口后：自动切到该窗口前台执行，窗口挪动位置也会跟随":
+        "Target window: auto-activate & follow position",
+    "「应用全局」在当前屏幕执行；回放中按 Esc 可随时急停":
+        '"Global" plays on screen; Esc stops anytime',
+    "后台投递（实验）": "Background Post (beta)",
+    "不抢鼠标直接发消息；QQ/浏览器多不支持，默认关闭":
+        "Post messages without focus; unsupported by many apps",
+    "后台投递 · 实验模式": "Background Post (beta)",
+    "已绑定目标窗口": "Target window bound",
+    "后台执行 · 不抢鼠标": "Background · no focus steal",
+    "前台执行 · 目标窗口": "Foreground · target window",
+    "选定窗口后，回放会自动切到该窗口前台执行并跟随窗口位置；也可选「应用全局」在当前屏幕执行。可用「屏幕拾取」直接点窗口。":
+        "Replay auto-activates the chosen window and follows its position; or choose Global to play on screen. Use Screen Pick to point at a window.",
     "请求地址：": "Endpoint: ",
     "还原度自检：": "Fidelity check: ",
     "下面是根据生成动作绘制的落点轨迹":
@@ -1120,6 +1199,33 @@ PHRASES = {
     "隐藏": "Hide", "恢复隐藏": "Restore hidden", "清除当前": "Clear current",
     "导出预设": "Export preset", "导入预设": "Import preset", "效果": "Effects",
     "功能与设置结构移植自": "Settings layout adapted from",
+
+    # ---- 急停改绑 / 动态冲突提示 / 总开关提示 / 预览展开收起模板 ----
+    "当前急停键 {*}：在任意软件前台按下立即全停；录制宏时自动跳过这一键":
+        "Current emergency stop: {0} · press anywhere to stop everything; never recorded in macros",
+    "当前键与「{*}」相同，可以改绑":
+        "This key is also used by {0}; you can still rebind it",
+    "已停止：{*}": "Stopped: {0}",
+    "{*} 固定用于全局急停，不能被其它功能占用，换一个键":
+        "Emergency stop ({0}) is reserved for global stop and cannot be assigned elsewhere; pick another key",
+    "{*} 已经是「{*}」，两个功能会同时触发；换一个键":
+        "{0} is already used by {1}; both would trigger together. Choose another key",
+    "{*} 是全局急停，不能当开始键":
+        "{0} is the global emergency stop key and cannot be a start key",
+    "总开关已关闭 · 按 {*} 或点右上角「总开关」再开始":
+        "Power is off · press {0} or click Power (top right) to start",
+    "…… 还有 {*} 条 · 点击展开": "… {0} more · Click to expand",
+    "「应用全局」在当前屏幕执行；回放中按 {*} 可随时急停":
+        "Global target runs on the current screen; press {0} anytime to emergency stop",
+    "{*} 是全局急停，任何时候都能立刻停下":
+        "{0} is global emergency stop and can stop tasks at any time",
+    "触发键与输出键相同，运行期间触发键已临时屏蔽；按 {*} 或「停止」结束":
+        "Trigger and output keys are identical; trigger is temporarily disabled while running. Press {0} or Stop to end",
+    "{*} 用了急停键 {*}，它会和全局急停同时触发":
+        "{0} uses emergency stop key {1}; both would trigger at once",
+    "{*} 与 {*} 都是 {*}，会互相触发":
+        "{0} and {1} both use {2} and may trigger each other",
+    "脚本「{*}」热键": "Hotkey of script \"{0}\"",
 }
 
 

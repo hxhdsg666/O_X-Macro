@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __release_name__, __version__, config, i18n, sysdlg, theme
-from ..core import autostart, backup, feedback, hotkeys, power, unified
+from ..core import autostart, backup, estop, feedback, hotkeys, power, unified
 from ..widgets import Card, LineTabs, NumberBox, Segmented, SliderRow, Switch, hline, icon_badge
 from ._common import (BindField, form_row, form_row_wide, left_output_guard,
                        ruled, switch_row)
@@ -161,6 +161,7 @@ class SettingsPage(QWidget):
     unified_changed = Signal()          # 统一触发配置变了，主窗要重新挂监听
     unified_capture = Signal(bool)      # 绑定过程中暂停全局监听（含总开关热键）
     power_hotkey_changed = Signal()     # 总开关键位变了，主窗要重新挂常驻监听
+    estop_hotkey_changed = Signal()     # 急停键位变了，主窗要重新挂全局急停监听
     restore_requested = Signal()        # 应急恢复：走主窗的统一下场流程
     wallpaper_changed = Signal()        # 壁纸设置变了，主窗刷新壁纸层
     wallpaper_error = Signal(str)       # 壁纸操作错误/提示
@@ -326,6 +327,28 @@ class SettingsPage(QWidget):
         self._sync_power_note()
         rb.addWidget(hline())
 
+        # 全局急停键：默认 Esc，可在任意软件前台立即停下录制/回放/连点。
+        # allow_esc=True 让用户改绑后还能把急停键绑回 Esc。
+        self.estop_bind = BindField(
+            estop.hotkey(), "绑定急停键",
+            "按下立即急停所有任务；按 Esc 可直接绑回 Esc",
+            allow_esc=True)
+        self.estop_bind.setFixedWidth(212)
+        self.estop_bind.bind_changed.connect(self._on_estop_bind)
+        self.estop_bind.capture_started.connect(
+            lambda: self.unified_capture.emit(True))
+        self.estop_bind.capture_finished.connect(
+            lambda: self.unified_capture.emit(False))
+        rb.addWidget(_form_row(
+            "急停键", "全局立即急停所有宏与连点任务，默认 Esc，可改绑",
+            self.estop_bind))
+        self.estop_note = QLabel()
+        self.estop_note.setWordWrap(True)
+        self.estop_note.setStyleSheet(f"font-size:11px; color:{theme.TEXT3};")
+        rb.addWidget(self.estop_note)
+        self._sync_estop_note()
+        rb.addWidget(hline())
+
         self.sw_on_top = Switch(bool(config.get("on_top", False)))
         self.sw_on_top.toggled.connect(self._on_top_toggled)
         rb.addWidget(_form_row("窗口置顶", "面板一直压在别的窗口上",
@@ -357,12 +380,30 @@ class SettingsPage(QWidget):
                                "最小化时右下角提示，红叉点一下即可完全退出",
                                self.sw_tray_hint))
         rb.addWidget(hline())
+
+        # 总开关 / 急停提示：与最小化提示同款右下角自绘小窗，不抢焦点、自动收起。
+        # 小叉只关闭提示，不会退出软件；三者共用下方的「提示显示时长」。
+        self.sw_power_hint = Switch(power.hint_enabled())
+        self.sw_power_hint.toggled.connect(self._on_power_hint_enabled)
+        rb.addWidget(_form_row(
+            "总开关提示", "切换总开关时在屏幕右下角弹出提示小窗，与最小化提示同款",
+            self.sw_power_hint))
+        rb.addWidget(hline())
+
+        self.sw_estop_hint = Switch(estop.hint_enabled())
+        self.sw_estop_hint.toggled.connect(self._on_estop_hint_enabled)
+        rb.addWidget(_form_row(
+            "急停提示", "按急停键停下任务时在屏幕右下角弹出已急停提示，不抢焦点",
+            self.sw_estop_hint))
+        rb.addWidget(hline())
+
         self.num_tray_hint_seconds = NumberBox(
             float(config.get("tray_hint_seconds", 4)), unit="s",
             minimum=1, maximum=30, step=1, decimals=0)
         self.num_tray_hint_seconds.valueChanged.connect(self._on_tray_hint_seconds)
-        rb.addWidget(_form_row("提示显示时长", "无人操作时自动收起，单位秒；鼠标移开后快速收起",
-                               self.num_tray_hint_seconds))
+        rb.addWidget(_form_row(
+            "提示显示时长", "最小化 / 总开关 / 急停提示共用；无人操作自动收起，移开鼠标快速收起",
+            self.num_tray_hint_seconds))
         rb.addWidget(hline())
 
         self.sw_restore = Switch(feedback.on("restore_after_play"))
@@ -508,12 +549,12 @@ class SettingsPage(QWidget):
             "触发方式", self.uni_mode, "按住松手后怎么办")))
 
         # 硬开关：用户确实想用被占用/游戏常用的键位时，打开后不再拦截。
-        # Esc 是全局急停，仍然永远让不出来。
+        # 当前全局急停键仍受保护，不能被其它功能占用。
         row_allow, self.sw_allow_conflicts = switch_row(
             "允许键位冲突", "确认要用这些键时打开，之后只提醒不拦截",
             hotkeys.allow_conflicts())
         self.sw_allow_conflicts.setToolTip(
-            "打开后可以把任意键绑到多个功能上；Esc 仍保留给全局急停")
+            "打开后可以把任意键绑到多个功能上；急停键仍受保护，不能被其它功能占用")
         self.sw_allow_conflicts.toggled.connect(self._on_allow_conflicts)
         body.addWidget(ruled(row_allow))
 
@@ -534,7 +575,7 @@ class SettingsPage(QWidget):
     def _on_allow_conflicts(self, on: bool) -> None:
         hotkeys.set_allow_conflicts(bool(on))
         self._sync_unified_note(
-            "已允许键位冲突：撞键不再拦截，Esc 仍保留急停" if on else "")
+            "已允许键位冲突：撞键不再拦截，全局急停键仍受保护" if on else "")
 
     def _scope_index(self, scope: str | None = None) -> int:
         value = scope or unified.scope()
@@ -554,7 +595,8 @@ class SettingsPage(QWidget):
             return
         self.refresh_restore_label()
         if error:
-            self.uni_note.setText(f'<span style="color:{theme.DANGER};">{error}</span>')
+            self.uni_note.setText(
+                f'<span style="color:{theme.DANGER};">{i18n.t(error)}</span>')
             return
         if not unified.enabled():
             self.uni_note.setText(
@@ -631,12 +673,13 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------
     # 总开关键
     # ------------------------------------------------------------------
-    def _sync_power_note(self, message: str = "") -> None:
+    def _sync_power_note(self, message: str = "", warn: bool = False) -> None:
         if not hasattr(self, "power_note"):
             return
         if message:
+            color = theme.WARN if warn else theme.DANGER
             self.power_note.setText(
-                f'<span style="color:{theme.DANGER};">{message}</span>')
+                f'<span style="color:{color};">{i18n.t(message)}</span>')
             return
         # 绑定不同键时把「已被谁占用」直接写出来，用户不用猜为什么被拒
         bind = power.hotkey()
@@ -644,7 +687,7 @@ class SettingsPage(QWidget):
                   if label != "总开关键" and hotkeys.token(other) == hotkeys.token(bind)]
         if owners:
             self.power_note.setText(i18n.t(
-                f"当前键与「{owners[0]}」相同，可以改绑；Esc 仍留给全局急停"))
+                f"当前键与「{owners[0]}」相同，可以改绑"))
         else:
             self.power_note.setText(i18n.t(
                 "关掉总开关后，录制 / 回放 / 连点 / 统一触发的开始键都失效；"
@@ -657,15 +700,52 @@ class SettingsPage(QWidget):
             self.power_bind.set_bind(power.hotkey())
             self._sync_power_note(error)
             return
+        hotkeys.remember_current({"总开关键": power.hotkey()})
         power.set_hotkey(bind)
-        self._sync_power_note(note or "")
+        self.power_bind.set_bind(bind)
+        self._sync_power_note(note or "", warn=bool(note))
         self.power_hotkey_changed.emit()
         # 总开关键也是保留键，脚本热键要让位
         self._sync_reserved_hotkeys()
 
+    # ------------------------------------------------------------------
+    # 全局急停键 & 提示开关
+    # ------------------------------------------------------------------
+    def _sync_estop_note(self, message: str = "", warn: bool = False) -> None:
+        if not hasattr(self, "estop_note"):
+            return
+        if message:
+            color = theme.WARN if warn else theme.DANGER
+            self.estop_note.setText(f'<span style="color:{color};">{i18n.t(message)}</span>')
+            return
+        eb = estop.hotkey()
+        self.estop_note.setText(i18n.t(
+            f"当前急停键 {eb.label}：在任意软件前台按下立即全停；录制宏时自动跳过这一键"))
+
+    def _on_estop_bind(self, bind) -> None:
+        error = hotkeys.conflicts(bind, "急停键")
+        note = hotkeys.warning(bind, "急停键")
+        if error:
+            self.estop_bind.set_bind(estop.hotkey())
+            self._sync_estop_note(error)
+            return
+        hotkeys.remember_current({"急停键": estop.hotkey()})
+        estop.set_hotkey(bind)
+        self.estop_bind.set_bind(bind)
+        self._sync_estop_note(note or "", warn=bool(note))
+        self.estop_hotkey_changed.emit()
+        self._sync_reserved_hotkeys()
+
+    def _on_power_hint_enabled(self, on: bool) -> None:
+        power.set_hint_enabled(bool(on))
+
+    def _on_estop_hint_enabled(self, on: bool) -> None:
+        estop.set_hint_enabled(bool(on))
+
     def _sync_reserved_hotkeys(self) -> None:
         win = self.window()
-        if win is not None and hasattr(win, "_sync_reserved_hotkeys"):
+        # 顶层独立运行时 self.window() 返回自身，必须排除自身防止无限递归
+        if win is not None and win is not self and hasattr(win, "_sync_reserved_hotkeys"):
             win._sync_reserved_hotkeys()
 
     def refresh_restore_label(self) -> None:

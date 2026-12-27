@@ -373,7 +373,7 @@ QWidget#StatusBar {
 QLabel#H1       { font-family: @DISPLAY@; font-size: 22px; font-weight: 700; }
 QLabel#Sub      { color: @TEXT2@; font-size: 12px; }
 QLabel#Brand    { font-family: @BRAND@; font-size: 16px; font-weight: 700; }
-QLabel#BrandSub { color: @TEXT3@; font-size: 11px; }
+QLabel#BrandSub { color: @TEXT3@; font-size: 12px; }
 
 /* ---------- 文字层级 ---------- */
 QLabel#FieldLabel { color: @TEXT@; font-size: 13px; font-weight: 400; background: transparent; }
@@ -508,7 +508,7 @@ QPushButton#LinkBtn {
     border: none;
     border-radius: 8px;
     color: @TEXT3@;
-    font-size: 11px;
+    font-size: 12px;
     padding: 2px 7px;
 }
 QPushButton#LinkBtn:hover { background: @HOVER@; color: @TEXT@; }

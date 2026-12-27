@@ -1665,18 +1665,20 @@ class ChatComposer(QWidget):
         row.addWidget(self.btn_screen)
 
         self.btn_send = QPushButton(i18n.t("发送"))
-        self.btn_send.setFixedSize(58, 32)
+        self.btn_send.setFixedHeight(32)
+        self.btn_send.setMinimumWidth(58)
         self.btn_send.setCursor(Qt.PointingHandCursor)
         self.btn_send.setToolTip(i18n.t("发送（Ctrl+回车）"))
         self._apply_send_style()
         # 暂停按钮只在生成中出现；发送按钮在生成中变成「停止」
-        self.btn_pause = QPushButton("暂停")
-        self.btn_pause.setFixedSize(52, 30)
+        self.btn_pause = QPushButton(i18n.t("暂停"))
+        self.btn_pause.setFixedHeight(30)
+        self.btn_pause.setMinimumWidth(52)
         self.btn_pause.setVisible(False)
         self.btn_pause.setCursor(Qt.PointingHandCursor)
         self.btn_pause.setStyleSheet(
             f"QPushButton{{background:{theme.INSET}; color:{theme.TEXT2};"
-            f"border:1px solid {theme.LINE2}; border-radius:8px; font-size:12px;}}"
+            f"border:1px solid {theme.LINE2}; border-radius:8px; font-size:12px; padding:0 10px;}}"
             f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
         )
         self.btn_pause.clicked.connect(self._on_pause)

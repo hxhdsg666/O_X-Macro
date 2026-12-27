@@ -334,19 +334,49 @@ class WindowTarget:
         except Exception:
             return False
 
-    def _client(self, sx: int, sy: int) -> tuple[int, int]:
+    def _client(self, hwnd: int, sx: int, sy: int) -> tuple[int, int]:
         pt = wintypes.POINT(int(sx), int(sy))
         try:
-            self._user32.ScreenToClient(wintypes.HWND(self.hwnd), ctypes.byref(pt))
+            self._user32.ScreenToClient(wintypes.HWND(int(hwnd)), ctypes.byref(pt))
         except Exception:
             return int(sx), int(sy)
         return pt.x, pt.y
 
+    def _route_hwnd(self, sx: int, sy: int) -> tuple[int, int, int]:
+        """把屏幕坐标路由到目标窗口内部真正接收鼠标的子控件句柄。
+
+        以前直接 PostMessage 给顶层 hwnd：对 QQ/自绘框架，顶层窗口不会把
+        投递进来的鼠标消息转给聊天框输入子控件，结果就是「点不中输入框」。
+        这里用 ChildWindowFromPointEx 逐级向下找到叶子子窗口，再换算成
+        该子窗口自己的客户区坐标投递。返回 (目标句柄, cx, cy)。
+        """
+        hwnd = self.hwnd
+        u = self._user32
+        try:
+            u.ChildWindowFromPointEx.argtypes = [
+                wintypes.HWND, wintypes.POINT, wintypes.UINT]
+            u.ChildWindowFromPointEx.restype = wintypes.HWND
+        except Exception:
+            pass
+        for _ in range(8):
+            cx, cy = self._client(hwnd, sx, sy)
+            try:
+                child = int(u.ChildWindowFromPointEx(
+                    wintypes.HWND(int(hwnd)), wintypes.POINT(int(cx), int(cy)), 0x0006) or 0)
+            except Exception:
+                child = 0
+            if not child or child == hwnd:
+                break
+            hwnd = child
+        cx, cy = self._client(hwnd, sx, sy)
+        return hwnd, cx, cy
+
     @staticmethod
     def _pack(x: int, y: int) -> int:
-        x = max(0, min(0xFFFF, int(x)))
-        y = max(0, min(0xFFFF, int(y)))
-        return (y << 16) | x
+        # LPARAM 低 16 位为 x、高 16 位为 y，负数用补码表示，不能简单截成无符号上限
+        xw = int(x) & 0xFFFF
+        yw = int(y) & 0xFFFF
+        return (yw << 16) | xw
 
     def _post(self, msg: int, wparam: int, lparam: int) -> None:
         try:
@@ -355,46 +385,51 @@ class WindowTarget:
             pass
 
     # ------------------------------------------------------------------
+    def _post_to(self, hwnd: int, msg: int, wparam: int, lparam: int) -> None:
+        try:
+            self._user32.PostMessageW(wintypes.HWND(int(hwnd)), msg, wparam, lparam)
+        except Exception:
+            pass
+
     def move(self, sx: int, sy: int) -> None:
-        cx, cy = self._client(sx, sy)
-        self._post(WM_MOUSEMOVE, 0, self._pack(cx, cy))
+        hwnd, cx, cy = self._route_hwnd(sx, sy)
+        self._post_to(hwnd, WM_MOUSEMOVE, 0, self._pack(cx, cy))
 
     def move_by(self, dx: int, dy: int) -> None:
-        """相对移动：按当前客户区坐标加增量投递 WM_MOUSEMOVE。
-
-        窗口模式没有 Raw Input 通道，只能尽力而为；FPS 游戏请用全局模式，
-        那边走的是真正的相对移动（pynput mouse.move）。
-        """
+        """相对移动：按当前客户区坐标加增量投递 WM_MOUSEMOVE（尽力而为）。"""
         try:
             pt = wintypes.POINT(0, 0)
             self._user32.GetCursorPos(ctypes.byref(pt))
-            self._user32.ScreenToClient(wintypes.HWND(self.hwnd), ctypes.byref(pt))
-            self._post(WM_MOUSEMOVE, 0,
-                       self._pack(pt.x + int(dx), pt.y + int(dy)))
+            hwnd, cx, cy = self._route_hwnd(int(pt.x), int(pt.y))
+            self._post_to(hwnd, WM_MOUSEMOVE, 0,
+                          self._pack(cx + int(dx), cy + int(dy)))
         except Exception:
             pass
 
     def click(self, sx: int, sy: int, button: str, down: bool) -> None:
-        cx, cy = self._client(sx, sy)
+        hwnd, cx, cy = self._route_hwnd(sx, sy)
         msg_down, msg_up, mk, xbtn = BUTTON_MSG.get(button, BUTTON_MSG["left"])
         lparam = self._pack(cx, cy)
         if xbtn:
-            wparam = (xbtn << 16)
-            self._post(msg_down if down else msg_up, wparam, lparam)
+            wparam = (xbtn << 16) | (mk if down else 0)
+            self._post_to(hwnd, msg_down if down else msg_up, wparam, lparam)
             return
         # 先补一个移动，某些程序只认最后一次移动后的坐标
-        self._post(WM_MOUSEMOVE, 0, lparam)
-        self._post(msg_down if down else msg_up, mk if down else 0, lparam)
+        self._post_to(hwnd, WM_MOUSEMOVE, 0, lparam)
+        self._post_to(hwnd, msg_down if down else msg_up, mk if down else 0, lparam)
 
     def scroll(self, sx: int, sy: int, dx: int, dy: int) -> None:
+        hwnd, _cx, _cy = self._route_hwnd(sx, sy)
+        # 注意：WM_MOUSEWHEEL 的 lparam 按规范必须是「屏幕坐标」
+        screen_pt = self._pack(sx, sy)
         if dy:
             delta = int(dy) * 120
             wparam = ((delta & 0xFFFF) << 16)
-            self._post(WM_MOUSEWHEEL, wparam, self._pack(int(sx), int(sy)))
+            self._post_to(hwnd, WM_MOUSEWHEEL, wparam, screen_pt)
         if dx:
             delta = int(dx) * 120
             wparam = ((delta & 0xFFFF) << 16)
-            self._post(0x020E, wparam, self._pack(int(sx), int(sy)))   # WM_MOUSEHWHEEL
+            self._post_to(hwnd, 0x020E, wparam, screen_pt)   # WM_MOUSEHWHEEL
 
     def key(self, name: str, down: bool) -> None:
         vk = vk_of(name)

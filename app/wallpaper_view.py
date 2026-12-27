@@ -3,31 +3,33 @@
 
 对齐原插件 dsh-wallpaper-engine 的播放与外观能力，用 Qt 原生实现：
 - 静态图 / GIF：QPixmap / QMovie
-- 视频：QMediaPlayer + QVideoSink 取帧自绘（不用原生视频窗口），支持播放/暂停/倍速
+- 视频：QMediaPlayer + QGraphicsVideoItem（Qt 场景内直接绘制，不产生原生 HWND，
+  也不在 GUI 线程逐帧 toImage 4K 位图，彻底解决高分辨率壁纸卡顿）
 - 切换动画：cut / fade / slide（左右上下）
 - 外观：不透明度、壁纸模糊、亮度/对比度/饱和度、水平镜像、填充模式
 - 遮挡暂停 / 失焦暂停 / 启动暂停
 - 本机 Wallpaper Engine 项目识别后的媒体 / 预览图播放
 
-层次结构（从下到上）：stage(canvas/video + blur) → veil(亮度遮罩)。
-opacity 挂在 stage，blur 挂在 canvas/video，两者不冲突：
+层次结构（从下到上）：stage(canvas/video_view + blur) → veil(亮度遮罩)。
+opacity 挂在 stage，blur 挂在 canvas/video_view，两者不冲突：
 QGraphicsEffect 一个部件只能挂一个，所以用父/子两层分开。
 
 这层是主窗口的子控件，永远 lower() 到底；开关壁纸只切自身可见性，
-不销毁控件，避免换肤/重建时抖动。所有异常内部吞掉并回调 on_error。
+不销毁控件，避免换肤/重建时抖动。停用壁纸时先立刻隐藏并延后 stop()，
+保证「正在播放视频时点停用」不会卡住 GUI 主线程。
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, Qt,
-    QTimer, QUrl, Signal, QRectF, QSize,
+    QEasingCurve, QElapsedTimer, QEvent, QPoint, QPointF, QPropertyAnimation,
+    QRectF, Qt, QTimer, QUrl, QSizeF, Signal,
 )
-from PySide6.QtGui import QImage, QMovie, QPainter, QPixmap
+from PySide6.QtGui import QImage, QMovie, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QApplication, QGraphicsBlurEffect, QGraphicsOpacityEffect,
-    QLabel, QStackedLayout, QVBoxLayout, QWidget,
+    QGraphicsScene, QGraphicsView, QLabel, QStackedLayout, QVBoxLayout, QWidget,
 )
 
 from .core import wallpaper
@@ -41,13 +43,12 @@ except Exception:                     # pragma: no cover - 平台分支
 
 try:
     # 不用 QVideoWidget：Windows 上它是原生 HWND，会盖住整个 Qt 界面。
-    # 用 QVideoSink 拿帧自己画到 canvas，才能老老实实待在最底层。
-    from PySide6.QtMultimedia import (
-        QAudioOutput, QMediaPlayer, QVideoFrame, QVideoSink,
-    )
+    # QGraphicsVideoItem 只在 QGraphicsScene 里绘制，无 HWND、无逐帧 Python 回调。
+    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+    from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
     _MEDIA = True
 except Exception:                     # noqa: BLE001 - 打包可能没带多媒体模块
-    QMediaPlayer = QAudioOutput = QVideoSink = QVideoFrame = None  # type: ignore
+    QMediaPlayer = QAudioOutput = QGraphicsVideoItem = None  # type: ignore
     _MEDIA = False
 
 
@@ -70,14 +71,14 @@ class WallpaperLayer(QWidget):
         self._movie: QMovie | None = None
         self._player = None
         self._audio = None
-        self._sink = None
+        self._video_item = None
         self._user_paused = False
         self._watching_window = False
-        # 视频帧直接画进固定画布，避免每帧 new QPixmap + 平滑缩放
-        self._frame_pm = QPixmap()
         self._elapsed = QElapsedTimer()
         self._elapsed.start()
-        self._last_frame_ms = -1000
+        self._last_restart_ms = -1000
+        # 停用壁纸时延后 stop()，用代号取消已经过期的停止动作
+        self._stop_gen = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -97,25 +98,38 @@ class WallpaperLayer(QWidget):
         self.canvas.setAttribute(Qt.WA_OpaquePaintEvent, True)
         stage_lay.addWidget(self.canvas)
 
+        self.video_view = QGraphicsView(self.stage)
+        self.video_view.setFrameShape(QGraphicsView.NoFrame)
+        self.video_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.video_view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.video_view.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.video_view.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.video_view.hide()
+        self.video_scene = QGraphicsScene(self.video_view)
+        self.video_view.setScene(self.video_scene)
+        stage_lay.addWidget(self.video_view)
+
         if _MEDIA:
             try:
                 self._player = QMediaPlayer(self)
                 self._audio = QAudioOutput(self)
                 self._audio.setVolume(0)
                 self._player.setAudioOutput(self._audio)
-                self._sink = QVideoSink(self)
-                self._sink.videoFrameChanged.connect(self._on_video_frame)
-                self._player.setVideoSink(self._sink)
+                self._video_item = QGraphicsVideoItem()
+                self._video_item.nativeSizeChanged.connect(self._layout_video_item)
+                self.video_scene.addItem(self._video_item)
+                self._player.setVideoOutput(self._video_item)
                 self._player.errorOccurred.connect(self._on_media_error)
-                # 老版本 Qt 没有 loops 属性，靠状态回调兜底重播
+                # 老版本 Qt 没有 loops 属性，靠状态回调兜底重播；
+                # 回调里绝不直接 stop/seek，全部投递到下一轮事件循环，避免重入死锁。
                 try:
-                    self._player.mediaStatusChanged.connect(
-                        self._on_media_status)
+                    self._player.mediaStatusChanged.connect(self._on_media_status)
                 except Exception:
                     pass
             except Exception:            # noqa: BLE001
                 self._player = None
-                self._sink = None
+                self._audio = None
+                self._video_item = None
 
         # 亮度遮罩：独立一层，不进 stage（否则被 opacity 一起淡掉）
         self.veil = QWidget()
@@ -142,14 +156,26 @@ class WallpaperLayer(QWidget):
         c = self._cfg
         self._user_paused = bool(c.get("startPaused"))
         self._watch_window()
-        enabled = bool(c.get("enabled")) and bool(c.get("current"))
+        # 壁纸库被清空 / 当前壁纸被隐藏或文件被删掉时，必须立刻停掉播放器。
+        current = str(c.get("current") or "")
+        visible = wallpaper.visible_library(c)
+        usable = bool(current) and current in visible and Path(current).is_file()
+        enabled = bool(c.get("enabled")) and usable
         self.setVisible(enabled)
         if not enabled:
-            self._stop_video()
+            # 先隐藏 + 延后 stop()，让「停用」点击立刻返回、界面立即响应
+            self._stop_video(deferred=True)
             self._stop_movie()
             self._rotation.stop()
+            if current and not usable:
+                try:
+                    wallpaper.update(current="", enabled=False)
+                    c["current"] = ""
+                    c["enabled"] = False
+                except Exception:
+                    pass
             return
-        self._render(c.get("current") or "")
+        self._render(current)
         self._apply_blur(c)
         self._apply_opacity(c)
         self._apply_audio(c)
@@ -239,9 +265,7 @@ class WallpaperLayer(QWidget):
             return
         # 幂等：同一张壁纸重复 apply（改个轮播间隔、拖一下遮罩滑块）
         # 不该重开视频文件。setSource 会让 QMediaPlayer 重新打开并解码，
-        # 大视频上就是几百毫秒的白卡 —— 用户感觉是「点啥都卡一下」。
-        # _stop_video / _stop_movie 会把 _rendered_ok 清掉，
-        # 所以真的停了之后再 apply 仍会重建。
+        # 大视频上就是几百毫秒的白卡。
         if path == getattr(self, "_render_path", None) and self._rendered_ok:
             return
         self._render_path = path
@@ -250,19 +274,25 @@ class WallpaperLayer(QWidget):
         self._stop_movie()
         self._kind = wallpaper.kind_of(path)
         try:
-            if self._kind == "video" and self._player is not None:
-                self.canvas.show()
+            if self._kind == "video":
+                if self._player is None or self._video_item is None:
+                    self.error.emit("视频组件不可用，无法播放该壁纸")
+                    return
+                self.canvas.hide()
                 self.canvas.clear()
                 self._source = None
                 self._tuned = None
+                self.video_view.show()
                 self._player.setSource(QUrl.fromLocalFile(path))
                 self._player.setPlaybackRate(float(self._cfg.get("playbackRate") or 1))
                 self._apply_loop()
+                self._layout_video_item()
                 if bool(self._cfg.get("startPaused")):
                     self._player.pause()
                 else:
                     self._player.play()
             elif self._kind == "gif":
+                self.video_view.hide()
                 self.canvas.show()
                 self._movie = QMovie(path)
                 self.canvas.setMovie(self._movie)
@@ -272,6 +302,7 @@ class WallpaperLayer(QWidget):
                 else:
                     self._movie.start()
             else:
+                self.video_view.hide()
                 self.canvas.show()
                 pm = QPixmap(path)
                 if pm.isNull():
@@ -280,19 +311,69 @@ class WallpaperLayer(QWidget):
                 self._source = pm
                 self._tuned = None
                 self._repaint_pixmap()
+            # 切换可见部件后重新把 blur 挂到当前画面上
+            self._apply_blur(self._cfg, force=True)
+            self._apply_veil(self._cfg)
             self._rendered_ok = True
         except Exception as exc:          # noqa: BLE001
             self.error.emit(f"壁纸加载失败：{exc}")
 
-    def _stop_video(self) -> None:
+    def _layout_video_item(self, *_args) -> None:
+        """按 objectFit / flip 把视频项铺满视口，不生成任何大临时位图。"""
+        if self._video_item is None:
+            return
+        w, h = self.video_view.width(), self.video_view.height()
+        if w <= 0 or h <= 0:
+            return
+        ns = self._video_item.nativeSize()
+        iw = ns.width() if ns.isValid() and ns.width() > 0 else w
+        ih = ns.height() if ns.isValid() and ns.height() > 0 else h
+        fit = str(self._cfg.get("objectFit") or "cover")
+        if fit == "stretch":
+            ratio = None
+            dw, dh = float(w), float(h)
+        else:
+            ratio = (min(w / iw, h / ih) if fit == "contain"
+                     else max(w / iw, h / ih))
+            dw, dh = iw * ratio, ih * ratio
+        x, y = (w - dw) / 2, (h - dh) / 2
+        self._video_item.setSize(QSizeF(dw, dh))
+        self._video_item.setPos(QPointF(x, y))
+        # 水平镜像：绕视频项自身中心翻转，位置不变
+        self._video_item.resetTransform()
+        if bool(self._cfg.get("flip")):
+            tr = QTransform()
+            tr.translate(x + dw, y).scale(-1, 1)
+            self._video_item.setTransform(tr)
+
+    def _stop_video(self, deferred: bool = False) -> None:
+        """停掉视频。
+
+        deferred=True 用于「正在播放时点停用」：先隐藏画面、让点击立即返回，
+        再在下一轮事件循环里真正 stop()，避免解码器排空把 GUI 卡住。
+        """
+        self._rendered_ok = False
+        self._render_path = None
+        self._stop_gen += 1
+        if deferred:
+            gen = self._stop_gen
+            self.video_view.hide()
+            QTimer.singleShot(24, lambda: self._do_stop_video(gen))
+            return
+        self._do_stop_video(self._stop_gen)
+
+    def _do_stop_video(self, gen: int) -> None:
+        if gen != self._stop_gen:
+            return
+        # 期间若已经重新启用同一张壁纸，就不要把新播放掐掉
+        if self.isVisible() and self._kind == "video" and self._player is not None:
+            if self._player.playbackState() == QMediaPlayer.PlayingState:
+                return
         if self._player is not None:
             try:
                 self._player.stop()
             except Exception:
                 pass
-        # 停过之后就不能再拿「同一路径」当已渲染，否则窗口隐藏再恢复
-        # 会一直黑着 —— 幂等只对「连续的重复 apply」生效。
-        self._rendered_ok = False
 
     def _stop_movie(self) -> None:
         if self._movie is not None:
@@ -302,68 +383,13 @@ class WallpaperLayer(QWidget):
                 pass
             self._movie = None
 
-    def _on_video_frame(self, frame) -> None:
-        """把解码帧画进 canvas —— 全程 Qt 绘制，不产生原生视频窗口。
-
-        壁纸是背景，不需要逐帧 60fps：默认封到 30fps，帧率上限有值时按
-        上限取较大间隔。丢帧只丢绘制，解码仍由播放器自己管。
-        """
-        win = self.window()
-        if self._kind != "video" or not self.isVisible() or (win is not None and win.isMinimized()):
-            return
-        try:
-            cap = max(0, int(self._cfg.get("fpsCap") or 0))
-            # 默认约 22fps：背景视频不需要 30fps 满帧转换，减轻 GUI 线程负担。
-            interval = max(1000 // cap if cap else 0, 45)
-            now = self._elapsed.elapsed()
-            if now - self._last_frame_ms < interval:
-                return
-            img = frame.toImage()
-            if img.isNull():
-                return
-            if bool(self._cfg.get("flip")):
-                img = img.mirrored(True, False)
-            self._last_frame_ms = now
-            self._draw_frame(img)
-        except Exception:
-            pass
-
-    def _draw_frame(self, img: QImage) -> None:
-        """一次 QPainter 绘制完成裁切/缩放，复用同一块 QPixmap。"""
-        w, h = self.width(), self.height()
-        if w <= 0 or h <= 0 or img.isNull() or img.width() <= 0 or img.height() <= 0:
-            return
-        if self._frame_pm.size() != QSize(w, h):
-            self._frame_pm = QPixmap(w, h)
-        self._frame_pm.fill(Qt.black)
-        fit = str(self._cfg.get("objectFit") or "cover")
-        iw, ih = img.width(), img.height()
-        target = QRectF(0, 0, w, h)
-        p = QPainter(self._frame_pm)
-        try:
-            if fit == "stretch":
-                p.drawImage(target, img)
-            elif fit == "contain":
-                ratio = min(w / iw, h / ih)
-                dw, dh = iw * ratio, ih * ratio
-                p.drawImage(QRectF((w - dw) / 2, (h - dh) / 2, dw, dh), img)
-            else:                       # cover：只取源图中间一块，不生成大临时图
-                ratio = max(w / iw, h / ih)
-                sw, sh = w / ratio, h / ratio
-                sx, sy = (iw - sw) / 2, (ih - sh) / 2
-                p.drawImage(target, img, QRectF(sx, sy, sw, sh))
-        finally:
-            p.end()
-        self.canvas.setPixmap(self._frame_pm)
-
     def _tune(self, pm: QPixmap) -> QPixmap:
         """静态图调色：亮度/对比度/饱和度/镜像，带缓存。
 
-        以前是逐像素 Python 循环，一张 1080p 图要 2~4 秒，拖一下滑块
-        界面就整段卡死。现在全部走 C++ 路径：
-        - 亮度/对比度：256 级查找表 + bytes.translate，一次映射整张图（~10ms）；
-        - 饱和度 <= 100%：灰度底上按比例叠回原图（QPainter 混合，精确插值）；
-        - 饱和度 > 100%：Overlay 自叠加增强（视觉近似，无逐像素开销）；
+        全部走 C++ 路径：
+        - 亮度/对比度：256 级查找表 + bytes.translate，一次映射整张图；
+        - 饱和度 <= 100%：灰度底上按比例叠回原图；
+        - 饱和度 > 100%：Overlay 自叠加增强；
         - 镜像：QImage.mirrored（C++）。
         """
         c = self._cfg
@@ -420,7 +446,7 @@ class WallpaperLayer(QWidget):
         self._fit_pixmap(self._tuned)
 
     def _fit_pixmap(self, pm: QPixmap) -> None:
-        """按填充模式把任意来源（静态图 / 视频帧）画满画布。"""
+        """按填充模式把任意来源（静态图 / GIF 静态帧）画满画布。"""
         if pm is None or pm.isNull() or self.width() <= 0 or self.height() <= 0:
             return
         fit = str(self._cfg.get("objectFit") or "cover")
@@ -438,17 +464,19 @@ class WallpaperLayer(QWidget):
             target = scaled.copy(x, y, self.width(), self.height())
         self.canvas.setPixmap(target)
 
-    def _apply_blur(self, c: dict) -> None:
+    def _apply_blur(self, c: dict, force: bool = False) -> None:
         try:
             r = max(0, int(c.get("wallpaperBlur") or 0))
-            # 值没变就别碰 setGraphicsEffect：它会重建整层离屏缓冲，
-            # 视频壁纸下等于强制全屏重绘一次（几十到几百毫秒）。
-            if r == getattr(self, "_blur_radius", -1):
+            target = self.video_view if self._kind == "video" else self.canvas
+            key = (r, self._kind)
+            # 值没变就别碰 setGraphicsEffect：它会重建整层离屏缓冲
+            if not force and key == getattr(self, "_blur_key", None):
                 return
-            self._blur_radius = r
+            self._blur_key = key
             self._blur.setBlurRadius(r)
             self._blur.setBlurHints(QGraphicsBlurEffect.PerformanceHint)
-            self.canvas.setGraphicsEffect(self._blur if r else None)
+            if target.graphicsEffect() != (self._blur if r else None):
+                target.setGraphicsEffect(self._blur if r else None)
         except Exception:
             pass
 
@@ -497,7 +525,6 @@ class WallpaperLayer(QWidget):
                     self.veil.hide()
                 return
             b = int(c.get("backgroundBrightness") or 100)
-            # setStyleSheet 会让这个控件重新 polish，值没变就别设
             key = (self._kind, b)
             if key == getattr(self, "_veil_key", None) and self.veil.isVisible():
                 return
@@ -598,21 +625,40 @@ class WallpaperLayer(QWidget):
             pass
 
     def _on_media_status(self, status) -> None:
-        """兼容没有 loops 属性的 Qt：播完自动回到开头继续播。"""
+        """兼容没有 loops 属性的 Qt：播完自动回到开头继续播。
+
+        必须在 mediaStatusChanged 信号之外再操作播放器；
+        同步 setPosition/stop 会与 QtMultimedia 后端重入，表现就是界面卡死。
+        """
+        if not bool(self._cfg.get("enabled")) or not self.isVisible():
+            return
         if not bool(self._cfg.get("loopWallpaper", True)):
             return
         if getattr(status, "name", "") != "EndOfMedia":
             return
-        if self._player is None or not self.isVisible():
+        if self._player is None:
             return
         if getattr(self._player, "loops", 1) == int(QMediaPlayer.Loops.Infinite):
             return                      # Qt 自己会循环，不要重复 seek
+        now = self._elapsed.elapsed()
+        if now - self._last_restart_ms < 300:
+            # 文件被删或媒体损坏时 EndOfMedia 会高频触发，直接延后停播
+            QTimer.singleShot(0, lambda: self._stop_video(deferred=True))
+            self.error.emit("壁纸无法继续播放，已自动停止")
+            return
+        self._last_restart_ms = now
+        QTimer.singleShot(0, self._restart_video)
+
+    def _restart_video(self) -> None:
+        if (not self.isVisible() or not bool(self._cfg.get("enabled"))
+                or self._player is None or self._kind != "video"):
+            return
         try:
             self._player.setPosition(0)
             if not self._user_paused:
                 self._player.play()
         except Exception:
-            pass
+            self._stop_video(deferred=True)
 
     def play(self) -> None:
         if self._kind == "video" and self._player is not None:
@@ -637,11 +683,7 @@ class WallpaperLayer(QWidget):
         return not playing
 
     def pause_for_build(self) -> None:
-        """构造大页面期间临时停帧，避免解码和布局重算抢 GUI 线程。
-
-        与 pause() 不同，不改 _user_paused —— 页面建完由
-        resume_after_build() 按原状态恢复。
-        """
+        """构造大页面期间临时停帧，避免解码和布局重算抢 GUI 线程。"""
         try:
             self.pause()
         except Exception:
@@ -667,7 +709,7 @@ class WallpaperLayer(QWidget):
 
     def clear(self) -> None:
         self.setVisible(False)
-        self._stop_video()
+        self._stop_video(deferred=True)
         self._stop_movie()
         self._rotation.stop()
         wallpaper.update(current="", enabled=False)
@@ -676,10 +718,12 @@ class WallpaperLayer(QWidget):
         self.error.emit("视频无法播放：格式不支持或文件已损坏")
 
     # ------------------------------------------------------------------
+    # 尺寸变化
+    # ------------------------------------------------------------------
     def resizeEvent(self, e) -> None:      # noqa: N802
         super().resizeEvent(e)
         try:
-            self._frame_pm = QPixmap()     # 下一帧按新尺寸重建画布
+            self._layout_video_item()
             self._repaint_pixmap()
         except Exception:
             pass

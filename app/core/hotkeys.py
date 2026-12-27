@@ -5,15 +5,15 @@ pynput 是钩子监听，不像 RegisterHotKey 那样会由系统报"已占用"�
 所以撞键的表现是"按一下同时触发两件事"或"开了立刻关"。这里把所有
 页面、脚本库里正在用的热键集中扫一遍，绑定现场就把冲突挡下来。
 
-注意：Esc 永远绑在主窗口的全局急停上，哪怕用户把"停止键"改成了别的键，
-它也不会让出来，因此其它功能一律不许绑 Esc。
+注意：全局急停键（默认 Esc，可在设置页改绑）常驻监听，受硬保护不能被其它
+功能占用；唯一的例外是宏页「停止键」允许与它共用同一把键（都是停止语义）。
 """
 from __future__ import annotations
 
 from typing import Iterable
 
-from .. import config
-from . import macros, power, unified
+from .. import config, i18n
+from . import estop, macros, power, unified
 from .keys import KeyBind
 
 # 这些键在游戏里几乎一定有自己的用途，绑成全局热键会疯狂误触；
@@ -93,6 +93,8 @@ def all_binds() -> dict[str, KeyBind]:
     # 总开关热键也要参与冲突检测：绑到别的键位上时，录制/回放/脚本热键
     # 都要提示「已被总开关占用」。它是常驻监听，关掉总开关也能用。
     out["总开关键"] = power.hotkey()
+    # 全局急停键（默认 Esc，可在设置改绑）：常驻监听，其它功能必须让开
+    out["急停键"] = estop.hotkey()
     # 统一触发默认 F7 且默认关闭，但用户随时会打开；现在就让其它键让开，
     # 免得开了之后和录制键一起触发。
     out["统一触发开始键"] = unified.start()
@@ -108,17 +110,22 @@ def conflicts(bind: KeyBind | None, owner: str = "") -> str | None:
     if bind is None:
         return "没有捕获到键位"
     tok = token(bind)
-    # Esc 是全局急停的硬保留，无论开关怎么拨都不让出来
-    if tok == "key:esc" and owner != "停止键":
-        return "Esc 固定用于全局急停，不能被其它功能占用，换一个键"
-    # 用户在设置里明确允许撞键后，只提醒不拦截
+    estop_tok = token(estop.hotkey())
+    # 全局急停键（默认 Esc，改绑后按新键算）永远受保护，不能被其它功能占用。
+    # 唯一的例外是宏页「停止键」与急停键共用 Esc：两者语义都是停止，允许同时生效。
+    if tok == estop_tok and owner not in ("急停键", "停止键"):
+        return i18n.t(f"{estop.hotkey().label} 固定用于全局急停，不能被其它功能占用，换一个键")
+    # 用户在设置里明确允许撞键后，只提醒不拦截（上面急停保护除外）
     if allow_conflicts():
         return None
     for label, other in all_binds().items():
         if label == owner:
             continue
+        # 「急停键」和「停止键」允许共用同一把键（默认都是 Esc，都是停）
+        if {owner, label} == {"急停键", "停止键"}:
+            continue
         if token(other) == tok:
-            return f"{bind.label} 已经是「{label}」，两个功能会同时触发；换一个键"
+            return i18n.t(f"{bind.label} 已经是「{label}」，两个功能会同时触发；换一个键")
     return None
 
 
@@ -136,7 +143,7 @@ def warning(bind: KeyBind | None, owner: str = "") -> str | None:
     tok = token(bind)
     # 全局功能槽位，或者脚本库里的单条脚本热键
     is_script_owner = owner.startswith("脚本") or owner == ""
-    if not (owner in ("录制键", "回放键", "停止键",
+    if not (owner in ("录制键", "回放键", "停止键", "急停键",
                       "连点器触发键", "统一触发开始键", "总开关键")
             or is_script_owner):
         return None
@@ -153,14 +160,18 @@ def audit() -> list[str]:
     seen: dict[str, str] = {}
     problems: list[str] = []
     allow = allow_conflicts()
+    estop_tok = token(estop.hotkey())
     for label, bind in all_binds().items():
         tok = token(bind)
-        if tok == "key:esc" and label != "停止键":
-            problems.append(f"{label} 用了 Esc，它会和全局急停同时触发")
-        if not allow and tok in seen:
-            problems.append(f"{label} 与 {seen[tok]} 都是 {bind.label}，会互相触发")
+        if tok == estop_tok and label not in ("急停键", "停止键"):
+            problems.append(f"{label} 用了急停键 {bind.label}，它会和全局急停同时触发")
+        if tok in seen:
+            prev_label = seen[tok]
+            # 急停键与停止键共享同一把键（默认都是 Esc）属于正常设计，不报冲突
+            if not allow and {label, prev_label} != {"急停键", "停止键"}:
+                problems.append(f"{label} 与 {prev_label} 都是 {bind.label}，会互相触发")
         else:
-            seen.setdefault(tok, label)
+            seen[tok] = label
     return problems
 
 
@@ -188,6 +199,7 @@ _SLOT_KEYS = {
     "停止键": ("macro", "stop"),
     "连点器触发键": ("clicker", "trigger"),
     "总开关键": ("power", "hotkey"),
+    "急停键": ("estop", "hotkey"),
 }
 PREVIOUS_KEY = "hotkey_previous"
 # 这些键在游戏里几乎都有系统级功能（Alt 在 CS2 里就是 noclip），

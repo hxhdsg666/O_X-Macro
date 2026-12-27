@@ -33,8 +33,6 @@ ICON = ROOT / "app/assets/brand/app.ico"
 WIZARD = ROOT / "app/assets/brand/wizard.bmp"
 WIZARD_SMALL = ROOT / "app/assets/brand/wizard_small.bmp"
 WIZARD_BACK = ROOT / "app/assets/brand/wizard_back.png"
-# 自绘一键安装前端的深色流光背景（2x of 740x640）
-SETUP_BG = ROOT / "app/assets/brand/setup_bg.png"
 # 与 app/theme.py「精密操作台」视觉保持一致：铝灰底 + 石墨品牌卡 + 青柠信号色。
 PAPER = "#E5E5E1"
 INK = "#1B1D1F"
@@ -88,7 +86,7 @@ def _make_image_assets() -> Path | None:
         # 版本号直接取 app/__init__.py，避免向导徽章与程序版本不一致
         init_txt = (ROOT / "app/__init__.py").read_text(encoding="utf-8")
         m = _re.search(r'__version__\s*=\s*"([^"]+)"', init_txt)
-        version = m.group(1) if m else "1.2.0"
+        version = m.group(1) if m else "1.2.2"
 
         def rgba(hex_color: str, alpha: int) -> QColor:
             """带 alpha 的十六进制颜色（PySide6 不接受 QColor(str, alpha)）。"""
@@ -114,8 +112,12 @@ def _make_image_assets() -> Path | None:
                 w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
 
         def avatar(size: int, radius: int) -> QImage:
-            """居中裁成正方形 + 圆角遮罩。"""
-            sq = cover(size, size)
+            """全身完整裁切 + 圆角遮罩：从蓝帽顶到拖鞋完整保留小孩全身，不裁成大头人脸。"""
+            side = min(src.width(), src.height())
+            x = (src.width() - side) // 2
+            y = (src.height() - side) // 2
+            sq = src.copy(x, y, side, side).scaled(
+                size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
             canvas = QImage(size, size, QImage.Format_ARGB32)
             canvas.fill(Qt.transparent)
             p = QPainter(canvas)
@@ -140,8 +142,51 @@ def _make_image_assets() -> Path | None:
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(path)
 
-        # ---- exe 图标 ----
-        QPixmap.fromImage(avatar(256, 52)).save(str(ICON), "ICO")
+        # ---- exe 图标：多尺寸标准 ICO ----
+        # Qt 默认只写单一 256x256 的 BMP 条目，Windows 资源管理器在 16/32px
+        # 图标视图下会解析失败，显示成通用文件图标。这里显式写出
+        # 16/24/32/48/64/128/256 七个尺寸（小尺寸用 BMP DIB，256 用 PNG），
+        # 主程序与 setup.exe 才都能正确显示孩子头像。
+        def write_multi_ico(src_img: QImage, out: Path) -> None:
+            import struct as _st
+            from PySide6.QtCore import QBuffer
+            sizes = (16, 24, 32, 48, 64, 128, 256)
+            payloads: list[tuple[int, bytes]] = []
+            for s in sizes:
+                scaled = src_img.scaled(
+                    s, s, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation)
+                scaled = scaled.convertToFormat(QImage.Format_ARGB32)
+                if s == 256:
+                    buf = QBuffer()
+                    buf.open(QBuffer.OpenModeFlag.WriteOnly)
+                    scaled.save(buf, "PNG")
+                    buf.close()
+                    payloads.append((s, bytes(buf.data())))
+                    continue
+                # 32bpp BGRA 自底向上 + 全 0 的 AND 掩码（Qt ARGB32 小端即 BGRA）
+                bgra = bytes(scaled.constBits())
+                stride = s * 4
+                rows = b''.join(bgra[(s - 1 - y) * stride:(s - y) * stride] for y in range(s))
+                mask_row = ((s + 31) // 32) * 4
+                mask = b'\x00' * (mask_row * s)
+                hdr = _st.pack('<IiiHHIIiiII', 40, s, s * 2, 1, 32, 0,
+                               len(rows) + len(mask), 0, 0, 0, 0)
+                payloads.append((s, hdr + rows + mask))
+            out.parent.mkdir(parents=True, exist_ok=True)
+            blob = bytearray(_st.pack('<HHH', 0, 1, len(payloads)))
+            offset = 6 + 16 * len(payloads)
+            for s, data in payloads:
+                blob += _st.pack('<BBBBHHII',
+                                 0 if s == 256 else s,
+                                 0 if s == 256 else s,
+                                 0, 0, 1, 32, len(data), offset)
+                offset += len(data)
+            for _s, data in payloads:
+                blob += data
+            out.write_bytes(bytes(blob))
+
+        write_multi_ico(avatar(256, 52), ICON)
 
         # ---- 左侧品牌卡 328x628（2x of 164x314）：全幅小孩背景 + 石墨渐隐 ----
         W, H = 328, 628
@@ -277,104 +322,43 @@ def _make_image_assets() -> Path | None:
         return None
 
 
-def _make_setup_bg() -> Path | None:
-    """生成自绘一键安装器的深色流光背景（参考 biubiu 风格，纯图形无文字）。
-
-    深蓝黑底 + 蓝色径向光晕 + 斜向流光丝带 + 极淡孩子照片肌理，
-    文字全部由 setup_ui.py 实时绘制，保证任意语言清晰锐利。
-    """
-    try:
-        import os as _os
-        _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtCore import QPointF, QRectF, Qt
-        from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter,
-                                   QPainterPath, QPen, QRadialGradient)
-        from PySide6.QtWidgets import QApplication
-        if QApplication.instance() is None:
-            QApplication([])
-        W, H = 1480, 1280
-        img = QImage(W, H, QImage.Format_ARGB32)
-        p = QPainter(img)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        base = QLinearGradient(0, 0, 0, H)
-        base.setColorAt(0.0, QColor("#030612"))
-        base.setColorAt(0.5, QColor("#071436"))
-        base.setColorAt(1.0, QColor("#040A1D"))
-        p.fillRect(0, 0, W, H, base)
-
-        # 两处蓝青径向光晕
-        for cx, cy, rad, c0 in (
-            (W * 0.72, H * 0.36, W * 0.70, QColor("#1252EC")),
-            (W * 0.12, H * 0.88, W * 0.62, QColor("#0041C4")),
-        ):
-            g = QRadialGradient(QPointF(cx, cy), rad)
-            col = QColor(c0); col.setAlpha(150)
-            g.setColorAt(0.0, col)
-            mid = QColor(c0); mid.setAlpha(52)
-            g.setColorAt(0.45, mid)
-            end = QColor(c0); end.setAlpha(0)
-            g.setColorAt(1.0, end)
-            p.fillRect(0, 0, W, H, g)
-
-        # 极淡孩子照片肌理（右下 8% 以内，保持文字区干净）
-        if LOGO.exists():
-            src = QImage(str(LOGO))
-            if not src.isNull():
-                side = min(src.width(), src.height())
-                photo = src.copy((src.width() - side) // 2, (src.height() - side) // 2,
-                                 side, side).scaled(W, H, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                                    Qt.TransformationMode.SmoothTransformation)
-                layer = QImage(W, H, QImage.Format_ARGB32)
-                layer.fill(Qt.GlobalColor.transparent)
-                lp = QPainter(layer)
-                lp.drawImage(0, 0, photo)
-                lp.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
-                mask = QLinearGradient(0, 0, W, 0)
-                mask.setColorAt(0.0, QColor(0, 0, 0, 0))
-                mask.setColorAt(0.45, QColor(0, 0, 0, 8))
-                mask.setColorAt(1.0, QColor(0, 0, 0, 22))
-                lp.fillRect(0, 0, W, H, mask)
-                lp.end()
-                p.drawImage(0, 0, layer)
-
-        # 斜向流光丝带：多层宽笔触叠加形成柔和光带
-        ribbons = [
-            (QPointF(-120, 1120), QPointF(420, 840), QPointF(900, 620), QPointF(1620, 230), "#1876FF", 96),
-            (QPointF(-80, 1220), QPointF(480, 960), QPointF(1020, 760), QPointF(1620, 400), "#00CFFF", 52),
-            (QPointF(-160, 980), QPointF(360, 760), QPointF(860, 540), QPointF(1580, 120), "#3E92FF", 40),
-            (QPointF(80, 1300), QPointF(620, 1080), QPointF(1120, 900), QPointF(1620, 620), "#0058E6", 72),
-        ]
-        for start, c1, c2, end, color, alpha in ribbons:
-            path = QPainterPath(start)
-            path.cubicTo(c1, c2, end)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            for width, a in ((150, alpha // 7), (92, alpha // 4), (46, alpha // 2), (16, alpha)):
-                col = QColor(color); col.setAlpha(a)
-                pen = QPen(col, width)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                p.setPen(pen)
-                p.drawPath(path)
-
-        # 顶部与底部轻压暗，标题栏和协议行更稳
-        top = QLinearGradient(0, 0, 0, 120)
-        top.setColorAt(0, QColor(0, 0, 0, 120)); top.setColorAt(1, QColor(0, 0, 0, 0))
-        p.fillRect(0, 0, W, 120, top)
-        p.setPen(Qt.NoPen)
-        p.end()
-        SETUP_BG.parent.mkdir(parents=True, exist_ok=True)
-        img.save(str(SETUP_BG), "PNG")
-        return SETUP_BG
-    except Exception as exc:
-        print(f"Setup background generation skipped: {exc}", flush=True)
-        return None
-
-
 def make_icon() -> Path | None:
     """兼容旧调用名。"""
-    res = _make_image_assets()
-    _make_setup_bg()
-    return res
+    return _make_image_assets()
+
+
+def write_version_file(version: str, desc: str, orig_name: str, internal: str) -> Path:
+    """生成 PyInstaller --version-file 用的 Windows 版本资源脚本（右键属性显示 1.2.2 等）。"""
+    vf = BUILD / f"{internal}_version_info.txt"
+    vf.parent.mkdir(parents=True, exist_ok=True)
+    parts = tuple(int(x) for x in (version.split(".") + ["0", "0", "0"])[:4])
+    txt = (
+        "VSVersionInfo(\n"
+        f"  ffi=FixedFileInfo(filevers={parts}, prodvers={parts}, mask=0x3f, flags=0x0, "
+        "OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),\n"
+        "  kids=[\n"
+        f"    StringFileInfo([StringTable('080404B0', ["
+        f"StringStruct('CompanyName', 'O_X'), "
+        f"StringStruct('FileDescription', {desc!r}), "
+        f"StringStruct('FileVersion', {version!r}), "
+        f"StringStruct('InternalName', {internal!r}), "
+        f"StringStruct('LegalCopyright', 'Copyright (c) O_X Macro contributors'), "
+        f"StringStruct('OriginalFilename', {orig_name!r}), "
+        f"StringStruct('ProductName', 'O_X Macro'), "
+        f"StringStruct('ProductVersion', {version!r})])]),\n"
+        "    VarFileInfo([VarStruct('Translation', [2052, 1200])])\n"
+        "  ]\n"
+        ")\n"
+    )
+    vf.write_text(txt, encoding="utf-8")
+    return vf
+
+
+def _read_version() -> str:
+    import re as _re
+    m = _re.search(r'__version__\s*=\s*"([^"]+)"',
+                   (ROOT / "app/__init__.py").read_text(encoding="utf-8"))
+    return m.group(1) if m else "1.2.2"
 
 
 def run(cmd: list[str], **kw) -> None:
@@ -428,6 +412,9 @@ def build_onedir(target: str) -> Path:
         icon = make_icon()
         if icon is not None:
             cmd += ["--icon", str(icon)]
+        ver = _read_version()
+        vf = write_version_file(ver, "O_X Macro", f"{APP_NAME}.exe", APP_NAME)
+        cmd += ["--version-file", str(vf)]
     cmd.append(str(MAIN))
     run(cmd)
     dist = OUT / APP_NAME
@@ -454,8 +441,7 @@ def build_installer(dist: Path) -> Path | None:
     if not core.exists():
         raise RuntimeError(f"Inno core installer not produced: {core}")
 
-    # 2) PySide6 自绘前端：深色流光、胶囊按钮、协议与自定义设置
-    bg = _make_setup_bg()
+    # 2) PySide6 自绘前端：精密操作台（铝灰 + 石墨 + 青柠 + 右侧孩子照片）
     ui = Path(__file__).resolve().parent / "setup_ui.py"
     ui_build = BUILD / "ui"
     cmd = [
@@ -466,12 +452,14 @@ def build_installer(dist: Path) -> Path | None:
         "--specpath", str(ui_build),
         "--add-data", f"{core}{os.pathsep}.",
         "--add-data", f"{LOGO}{os.pathsep}.",
+        "--add-data", f"{ICON}{os.pathsep}.",
         "--add-data", f"{ROOT / 'LICENSE'}{os.pathsep}.",
     ]
-    if bg is not None:
-        cmd += ["--add-data", f"{bg}{os.pathsep}."]
     if ICON.exists():
         cmd += ["--icon", str(ICON)]
+    vf = write_version_file(_read_version(), "O_X Macro Setup", "O_X_Macro_Setup.exe",
+                            "O_X_Macro_Setup")
+    cmd += ["--version-file", str(vf)]
     cmd.append(str(ui))
     run(cmd)
     exe = OUT / "O_X_Macro_Setup.exe"

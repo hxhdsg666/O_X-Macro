@@ -166,9 +166,10 @@ class Card(QFrame):
             if sub:
                 self.sub_label = QLabel(sub)
                 self.sub_label.setObjectName("CardSub")
-                # 短副标题单行排（折行 QLabel 的 sizeHint 很窄，会被挤成两行）；
-                # 英文译文更长，超过 20 字符才允许在剩余宽度内折行。
-                self.sub_label.setWordWrap(len(sub) > 20)
+                # 副标题内容会被业务动态替换（如「● 已锁定 坐标 1（955, 870）」），
+                # 构造时按初始文本决定 wordWrap 会让后续长文本在窄栏里被裁掉；
+                # 统一允许折行，短文本仍自然保持单行。
+                self.sub_label.setWordWrap(True)
                 self.sub_label.setMinimumWidth(0)
                 self.sub_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 h.addWidget(self.sub_label)
@@ -186,6 +187,7 @@ class Card(QFrame):
     def set_sub(self, text: str) -> None:
         if self.sub_label is not None:
             self.sub_label.setText(text)
+            self.sub_label.setWordWrap(True)
 
 
 def hline(color: str | None = None) -> QFrame:

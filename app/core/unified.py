@@ -161,8 +161,10 @@ def check_start(bind: KeyBind | None, scope_value: str | None = None) -> str | N
     if bind is None:
         return "没有捕获到键位"
     sc = scope_value or scope()
-    if bind.kind == "key" and bind.value == "esc":
-        return "Esc 是全局急停，不能当开始键"
+    from . import estop
+    eb = estop.hotkey()
+    if bind.kind == "key" and eb.kind == "key" and bind.value.lower() == eb.value.lower():
+        return f"{eb.label} 是全局急停，不能当开始键"
     if is_left(bind) and sc == "all":
         return ("「全部」同时管宏和连点器：开始键不能用鼠标左键 —— "
                 "左键要留给正常点击，连点器输出的左键也会被当成开始信号。"

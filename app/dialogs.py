@@ -97,8 +97,8 @@ class WindowPicker(QDialog):
             "font-weight:600;"
         )
         sub = QLabel(i18n.t(
-            "窗口模式下动作会发给该窗口，不抢焦点；也可以选「应用全局」。"
-            "选中后可用「屏幕拾取」直接点游戏窗口。"
+            "选定窗口后，回放会自动切到该窗口前台执行并跟随窗口位置；"
+            "也可选「应用全局」在当前屏幕执行。可用「屏幕拾取」直接点窗口。"
         ))
         sub.setStyleSheet(f"color:{theme.TEXT3}; font-size:12px;")
         sub.setWordWrap(True)
@@ -636,6 +636,149 @@ class TrayHint(QWidget):
         if e.button() == Qt.LeftButton:
             e.accept()
             self.restore_requested.emit()
+            return
+        super().mousePressEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(QPen(theme.qc(theme.LINE2), 1))
+        p.setBrush(QColor(theme.CARD))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        p.end()
+
+
+class CornerNotice(QWidget):
+    """与「最小化右下角提示（TrayHint）」同款外观的通用右下角小窗。
+
+    用在总开关切换、急停反馈等场景：
+      - 顶层无边框小工具窗，不占任务栏、不抢焦点（WA_ShowWithoutActivating）；
+      - 贴在鼠标所在屏幕的右下角，按提示时长秒数自动收起，鼠标移开 0.7s 收起；
+      - 右侧小叉只关闭这条提示（不会退出软件，避免和托盘红叉混淆）；
+      - 宽度按中英文实际字宽自适应，超出上限时省略号收尾并挂完整 Tooltip。
+    """
+
+    def __init__(self):
+        super().__init__(None)
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFixedSize(392, 86)
+        self.setCursor(Qt.PointingHandCursor)
+        self._accent = theme.ACCENT
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(18, 12, 14, 12)
+        root.setSpacing(10)
+
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(3)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        self.dot = QLabel()
+        self.dot.setFixedSize(8, 8)
+        self.dot.setStyleSheet(
+            f"background:{theme.ACCENT}; border-radius:4px; border:none;")
+        self.title = QLabel()
+        self.title.setStyleSheet(
+            f"color:{theme.TEXT}; font-size:13px; font-weight:600; background:transparent;")
+        self.title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        title_row.addWidget(self.dot)
+        title_row.addWidget(self.title, 1)
+        self.body = QLabel()
+        self.body.setStyleSheet(
+            f"color:{theme.TEXT2}; font-size:12px; background:transparent;")
+        self.body.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        left.addLayout(title_row)
+        left.addWidget(self.body)
+        left.addStretch(1)
+        root.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(3)
+        self.btn_close = QPushButton("✕")
+        self.btn_close.setFixedSize(36, 30)
+        self.btn_close.setCursor(Qt.PointingHandCursor)
+        self.btn_close.setFocusPolicy(Qt.NoFocus)
+        self.btn_close.setStyleSheet(
+            f"QPushButton{{background:{theme.CARD2}; color:{theme.TEXT2};"
+            f"border:1px solid {theme.LINE2}; border-radius:8px;"
+            "font-size:14px; font-weight:700; padding:0;}"
+            f"QPushButton:hover{{color:{theme.TEXT}; border-color:{theme.TEXT3};}}")
+        self.btn_close.clicked.connect(self.hide)
+        self.cap = QLabel()
+        self.cap.setAlignment(Qt.AlignCenter)
+        self.cap.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
+        self.cap.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        right.addWidget(self.btn_close, 0, Qt.AlignHCenter)
+        right.addWidget(self.cap)
+        root.addLayout(right)
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+
+    def popup(self, title: str, body: str, kind: str = "ok", seconds: float = 4.0) -> None:
+        """显示提示。title/body 传中文原句即可，内部走 i18n.t 自动翻成当前语言。"""
+        t_title = i18n.t(title)
+        t_body = i18n.t(body)
+        dot_color = (theme.DANGER if kind in ("error", "estop") else
+                     theme.WARN if kind == "warn" else theme.ACCENT)
+        self.dot.setStyleSheet(
+            f"background:{dot_color}; border-radius:4px; border:none;")
+        # 按实际字体量宽：390 不够时扩到 480，再长就省略号 + Tooltip，绝不硬裁半个词
+        fm_t = QFontMetrics(self.title.font())
+        fm_b = QFontMetrics(self.body.font())
+        need = max(fm_t.horizontalAdvance(t_title), fm_b.horizontalAdvance(t_body))
+        # 固定开销 = 左右 margins + dot + 间距 + 右侧按钮列 + 布局间距
+        fixed = 18 + 8 + 8 + 36 + 10 + 14 + 8
+        target_w = max(392, min(500, need + fixed))
+        avail_text_w = target_w - fixed - 6
+        self.title.setText(fm_t.elidedText(t_title, Qt.ElideRight, avail_text_w))
+        self.body.setText(fm_b.elidedText(t_body, Qt.ElideRight, avail_text_w))
+        tip = f"{t_title}\n{t_body}" if (self.title.text() != t_title
+                                        or self.body.text() != t_body) else ""
+        self.setToolTip(tip)
+        self.title.setToolTip(tip)
+        self.body.setToolTip(tip)
+        self.cap.setText(i18n.t("关闭提示"))
+        self.btn_close.setToolTip(i18n.t("关闭这条提示（不会退出软件）"))
+        self.btn_close.setStyleSheet(
+            f"QPushButton{{background:{theme.CARD2}; color:{theme.TEXT2};"
+            f"border:1px solid {theme.LINE2}; border-radius:8px;"
+            "font-size:14px; font-weight:700; padding:0;}"
+            f"QPushButton:hover{{color:{theme.TEXT}; border-color:{theme.TEXT3};}}")
+        self.setFixedSize(target_w, 86)
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            self.move(geo.right() - self.width() - 17,
+                      geo.bottom() - self.height() - 17)
+        self.show()
+        self.raise_()
+        self._timer.start(int(max(1.0, min(30.0, float(seconds)))) * 1000)
+
+    def enterEvent(self, e):
+        self._timer.stop()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        if self.isVisible():
+            self._timer.start(700)
+        super().leaveEvent(e)
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            e.accept()
+            self.hide()
             return
         super().mousePressEvent(e)
 

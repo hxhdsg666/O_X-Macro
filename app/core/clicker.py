@@ -240,8 +240,9 @@ class TriggerWatcher(QObject):
                 if self._trigger_enabled:
                     self.trigger_pressed.emit()
             return
-        # 触发键不是 Esc 时，Esc 一律当急停
-        if key == Key.esc:
+        # 急停键（默认 Esc，可在设置改绑）一律当急停；改绑后 Esc 也保留连点兜底急停
+        from . import estop
+        if key == Key.esc or estop.matches_key(key):
             self.estop.emit()
 
     def _on_release(self, key) -> None:

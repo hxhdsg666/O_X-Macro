@@ -278,14 +278,19 @@ def _compact_combo(combo: QComboBox, min_width: int = 0) -> None:
 
 def _mkbtn(text: str, variant: str = "ghost", height: int = 30,
            width: int = 0) -> QPushButton:
-    """固定高度的紧凑按钮；带 compact 属性，避免 10px 纵向内边距把字裁掉。"""
+    """固定高度的紧凑按钮；width 是最小宽度而非最大宽度。
+
+    以前用 setFixedWidth(width) 把最大宽度锁死，英文展开后（例如 Delete /
+    Fetch Models / Expand Fix）文字直接被切掉一半。改为最小宽度后，
+    中文保持紧凑原宽，英文按内容自然撑开。
+    """
     b = QPushButton(text)
     b.setProperty("variant", variant)
     b.setProperty("compact", True)
     b.setCursor(Qt.PointingHandCursor)
     b.setFixedHeight(height)
     if width:
-        b.setFixedWidth(width)
+        b.setMinimumWidth(width)
     return b
 
 
@@ -1280,12 +1285,11 @@ class AIPage(QWidget):
         th = QHBoxLayout(tools)
         th.setContentsMargins(0, 0, 0, 0)
         th.setSpacing(6)
-        self.btn_env_toggle = _mkbtn("展开修正", width=82, height=26)
+        self.btn_env_toggle = _mkbtn(i18n.t("展开修正"), width=72, height=26)
         self.btn_env_toggle.setCheckable(True)
         self.btn_env_toggle.toggled.connect(self._toggle_env_detail)
         th.addWidget(self.btn_env_toggle)
-        self.btn_memory = _mkbtn("记忆与偏好", "ghost", 26,
-                                 152 if i18n.is_en() else 96)
+        self.btn_memory = _mkbtn(i18n.t("记忆与偏好"), "ghost", 26, 88)
         self.btn_memory.clicked.connect(self._open_memory)
         th.addWidget(self.btn_memory)
 
@@ -1313,25 +1317,31 @@ class AIPage(QWidget):
         grid = QWidget()
         g = QGridLayout(grid)
         g.setContentsMargins(0, 0, 0, 0)
-        g.setHorizontalSpacing(12)
-        g.setVerticalSpacing(6)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(10)
         self.ed_env: dict[str, QLineEdit] = {}
-        cols = 2 if i18n.is_en() else 4
+        # 统一 2 列「标签在上、输入框在下」：英文 In-game Sensitivity / Screen
+        # Resolution 等标签长达 150~210px，横排既会裁标签又把输入框挤没。
+        cols = 2
         for i, (key, title, _readonly) in enumerate(ENV_FIELDS):
-            col = (i % cols) * 2
+            col = i % cols
             row = i // cols
+            cell = QWidget()
+            cv = QVBoxLayout(cell)
+            cv.setContentsMargins(0, 0, 0, 0)
+            cv.setSpacing(4)
             lab = QLabel(title)
-            lab.setFixedWidth(128 if i18n.is_en() else 58)
-            lab.setStyleSheet(f"color:{theme.TEXT2}; font-size:11px;")
+            lab.setStyleSheet(f"color:{theme.TEXT2}; font-size:12px;")
+            cv.addWidget(lab)
             ed = QLineEdit()
             ed.setStyleSheet(_field_style())
             ed.setFixedHeight(28)
             ed.setPlaceholderText(i18n.t("未检测到，可手动填写"))
             self.ed_env[key] = ed
-            g.addWidget(lab, row, col)
-            g.addWidget(ed, row, col + 1)
+            cv.addWidget(ed)
+            g.addWidget(cell, row, col)
         for c in range(cols):
-            g.setColumnStretch(c * 2 + 1, 1)
+            g.setColumnStretch(c, 1)
         dv.addWidget(grid)
 
         row = QWidget()
@@ -1373,7 +1383,7 @@ class AIPage(QWidget):
         dlg = getattr(self, "env_dlg", None)
         if dlg is not None:
             if on:
-                dlg.resize(720, 430 if i18n.is_en() else 300)
+                dlg.resize(720, 560)
             else:
                 dlg.resize(720, 124)
 
@@ -1590,7 +1600,7 @@ class AIPage(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(8)
         lab = QLabel(name)
-        lab.setFixedWidth(72)
+        lab.setFixedWidth(104)   # 中英文标签统一列宽：API Key / Provider 都能完整放下
         lab.setStyleSheet(f"color:{theme.TEXT2}; font-size:12px;")
         h.addWidget(lab)
         h.addWidget(control, 1)

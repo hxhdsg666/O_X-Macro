@@ -56,6 +56,14 @@ def _on_ipc_command(win: MainWindow, cmd: str) -> None:
 
 
 def main() -> int:
+    # 显式声明 PerMonitorV2（-4）：保证 Win32 ClientToScreen / GetClientRect
+    # 与 pynput 输入都使用物理像素，不受高 DPI 虚拟化影响（125%/150% 不偏移）。
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            pass
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough,
     )

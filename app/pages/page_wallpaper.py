@@ -53,6 +53,16 @@ def _action_button(text: str, slot, tip: str = "", variant: str = "ghost",
     b.setFixedHeight(30)
     b.setMinimumWidth(max(width, b.sizeHint().width() + 6))
     b.setToolTip(tip or text.replace("＋", "添加").replace("✕", "移除"))
+    # 常驻可见的细边框 + 悬浮/按下时跟随主题信号色，交互状态一眼可辨
+    b.setStyleSheet(
+        f"QPushButton{{border:1px solid {theme.LINE2}; border-radius:8px;"
+        f"background:{theme.CARD2}; color:{theme.TEXT2}; padding:0 10px;"
+        f"font-family:'{theme.FONT}'; font-size:12px;}}"
+        f"QPushButton:hover{{border:1px solid {theme.ACCENT}; color:{theme.TEXT};"
+        f"background:{theme.ACCENT_SOFT};}}"
+        f"QPushButton:pressed{{border:1px solid {theme.ACCENT}; background:{theme.TRACK};}}"
+        f"QPushButton:focus-visible{{border:1px solid {theme.ACCENT};}}"
+    )
     b.clicked.connect(slot)
     return b
 
@@ -63,16 +73,16 @@ def _grid_list(widget: QListWidget) -> None:
     widget.setResizeMode(QListView.Adjust)
     widget.setMovement(QListView.Static)
     widget.setWrapping(True)
-    widget.setSpacing(10)
-    widget.setIconSize(QSize(158, 92))
-    widget.setGridSize(QSize(178, 132))
+    widget.setSpacing(6)
+    widget.setIconSize(QSize(132, 78))
+    widget.setGridSize(QSize(146, 108))
     widget.setUniformItemSizes(True)
     widget.setWordWrap(False)
     widget.setTextElideMode(Qt.ElideRight)
     widget.setSelectionMode(QAbstractItemView.SingleSelection)
     widget.setStyleSheet(
         "QListWidget{background:transparent; border:none; outline:none;}"
-        f"QListWidget::item{{padding:5px; border-radius:12px; color:{theme.TEXT2};}}"
+        f"QListWidget::item{{padding:3px; border-radius:10px; color:{theme.TEXT2};}}"
         f"QListWidget::item:hover{{background:{theme.HOVER}; color:{theme.TEXT};}}"
         f"QListWidget::item:selected{{background:{theme.INSET};"
         f"color:{theme.TEXT}; border:1px solid {theme.LINE2};}}")
@@ -118,7 +128,7 @@ class WallpaperSettings(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(12)
+        root.setSpacing(8)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
@@ -204,16 +214,17 @@ class WallpaperSettings(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 4, 0)
-        v.setSpacing(12)
+        v.setSpacing(10)
         return w, v
 
     def _tab_library(self) -> QWidget:
         w, v = self._page()
 
-        card = Card("壁纸库", "图片 / GIF / 视频只存在本机，不会上传")
+        card = Card("壁纸库", "仅存本机，不会上传",
+                    margins=(16, 12, 16, 12), spacing=8)
         b = card.body()
         self.list_wall = QListWidget()
-        self.list_wall.setFixedHeight(286)
+        self.list_wall.setFixedHeight(228)
         _grid_list(self.list_wall)
         self.list_wall.itemDoubleClicked.connect(self._on_pick)
         b.addWidget(self.list_wall)
@@ -233,7 +244,8 @@ class WallpaperSettings(QWidget):
             row.addWidget(_action_button(text, slot, tip), i // 3, i % 3)
         b.addLayout(row)
 
-        we = Card("本机 Wallpaper Engine", "自动找 Steam 创意工坊 / WE 项目，只读扫描")
+        we = Card("本机 Wallpaper Engine", "只读扫描本机 Steam / WE 项目",
+                  margins=(16, 12, 16, 12), spacing=8)
         wb = we.body()
         wr = QHBoxLayout()
         wr.setSpacing(8)
@@ -246,7 +258,7 @@ class WallpaperSettings(QWidget):
         wr.addStretch(1)
         wb.addLayout(wr)
         self.list_we = QListWidget()
-        self.list_we.setFixedHeight(286)
+        self.list_we.setFixedHeight(228)
         _grid_list(self.list_we)
         self.list_we.itemDoubleClicked.connect(self._on_add_we)
         self.list_we.itemSelectionChanged.connect(self._on_we_selection)
@@ -563,14 +575,25 @@ class WallpaperSettings(QWidget):
         self._refresh_library()
         self.changed.emit()
 
+    def _after_library_changed(self) -> None:
+        """删/隐藏壁纸后同步播放层：库空时立刻停播，不让失效路径继续解码。"""
+        self._cfg = wallpaper.load()
+        self._refresh_library()
+        self.sw_enable.setChecked(bool(self._cfg.get("enabled")))
+        if not wallpaper.visible_library(self._cfg):
+            layer = getattr(self.window(), "wallpaper", None)
+            if layer is not None and hasattr(layer, "clear"):
+                layer.clear()
+                self._cfg = wallpaper.load()
+                self.sw_enable.setChecked(False)
+        self.changed.emit()
+
     def _on_hide(self) -> None:
         path = self._selected()
         if not path:
             return
         wallpaper.remove_path(path, hard=False)
-        self._cfg = wallpaper.load()
-        self._refresh_library()
-        self.changed.emit()
+        self._after_library_changed()
 
     def _on_restore(self) -> None:
         hidden = list(self._cfg.get("hidden_ids") or [])
@@ -589,9 +612,7 @@ class WallpaperSettings(QWidget):
         if not path:
             return
         wallpaper.remove_path(path, hard=False)
-        self._cfg = wallpaper.load()
-        self._refresh_library()
-        self.changed.emit()
+        self._after_library_changed()
         self.error.emit("已从库中移除，原文件未删除")
 
     # -- 本机 Wallpaper Engine -----------------------------------------

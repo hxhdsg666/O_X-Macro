@@ -239,6 +239,9 @@ class Recorder(QObject):
         # 录制时用来排除"自己人"的事件：点在本程序窗口上、按到录制键本身
         self._exclude_rects: list[tuple[int, int, int, int]] = []
         self._exclude_keys: set[str] = set()
+        # 可选：返回当前目标窗口客户区左上角屏幕坐标 (cx, cy)。
+        # 录制鼠标事件时额外写入客户区相对坐标 rx/ry，回放时窗口挪了位置也能点准。
+        self.client_origin_getter = None
 
     # ------------------------------------------------------------------
     def is_recording(self) -> bool:
@@ -326,39 +329,63 @@ class Recorder(QObject):
                 self.batch.emit(self._pending)
                 self._pending = []
 
+    def _is_key_excluded(self, text: str) -> bool:
+        # 全局急停键（默认 Esc，可在设置改绑）绝不录进宏，否则回放时会自己触发急停。
+        from . import estop
+        low = (text or "").lower()
+        return (not low or low in self._exclude_keys
+                or low in estop.excluded_key_values())
+
+    def _with_relative(self, ev: dict) -> dict:
+        getter = self.client_origin_getter
+        if getter is not None and "x" in ev and "y" in ev:
+            try:
+                origin = getter()
+                if origin:
+                    ev["rx"] = int(ev["x"]) - int(origin[0])
+                    ev["ry"] = int(ev["y"]) - int(origin[1])
+            except Exception:               # noqa: BLE001
+                pass
+        return ev
+
     def _on_key_press(self, key) -> None:
         if not self._options.keyboard:
             return
         text = key_to_str(key)
-        if text and text.lower() not in self._exclude_keys:
+        if not self._is_key_excluded(text):
             self._push({"t": self._now(), "k": "k", "key": text, "p": 1})
 
     def _on_key_release(self, key) -> None:
         if not self._options.keyboard:
             return
         text = key_to_str(key)
-        if text and text.lower() not in self._exclude_keys:
+        if not self._is_key_excluded(text):
             self._push({"t": self._now(), "k": "k", "key": text, "p": 0})
 
     def _on_click(self, x, y, button, pressed) -> None:
         if not self._options.mouse_clicks:
             return
+        # 急停若绑在鼠标键上，这一下急停本身也不录进宏
+        from . import estop
+        bname = str(getattr(button, "name", "left") or "left").lower()
+        if bname in estop.excluded_mouse_values():
+            return
         if self._blocked_position(int(x), int(y)):
             return
-        self._push({
+        self._push(self._with_relative({
             "t": self._now(), "k": "c", "x": int(x), "y": int(y),
             "b": getattr(button, "name", "left"), "p": 1 if pressed else 0,
-        })
+        }))
 
     def _on_scroll(self, x, y, dx, dy) -> None:
         if not self._options.mouse_clicks:
             return
         if self._blocked_position(int(x), int(y)):
             return
-        self._push({
+        self._push(self._with_relative({
             "t": self._now(), "k": "s", "x": int(x), "y": int(y),
             "dx": int(dx), "dy": int(dy),
-        })
+        }))
 
     def _on_move(self, x, y) -> None:
         if not self._options.mouse_moves:
@@ -369,7 +396,8 @@ class Recorder(QObject):
         if (now - self._last_move) * 1000 < self._options.move_sample_ms:
             return
         self._last_move = now
-        self._push({"t": self._now(), "k": "m", "x": int(x), "y": int(y)})
+        self._push(self._with_relative(
+            {"t": self._now(), "k": "m", "x": int(x), "y": int(y)}))
 
 
 class Player(QObject):
@@ -495,10 +523,17 @@ class Player(QObject):
         self.started.emit()
 
     def stop(self) -> None:
-        """彻底停止：清掉断点，再按从头开始。"""
+        """彻底停止：清掉断点、立即松开所有按住的键鼠，再按从头开始。"""
         self._checkpoint = None
         self._pausing = False
         self._stop.set()
+        # 急停必须立即生效：不依赖播放线程下一轮 finally，这里直接先松一遍。
+        # _release_all 会 pop/discard 清空记录，播放线程 finally 再调是空操作。
+        try:
+            prev_target = self._last[4] if self._last else None
+            self._release_all(prev_target)
+        except Exception:                   # noqa: BLE001
+            pass
 
     def pause(self) -> None:
         """松手暂停：保留断点，再按接着回放。
@@ -678,6 +713,8 @@ class Player(QObject):
             try:
                 from .appinfo import activate_window
                 activate_window(str(ev.get("title") or ev.get("app") or ""))
+                # 切窗后给焦点切换与动画留稳定时间，可被停止键立即打断
+                self._stop.wait(0.15)
             except Exception:
                 pass
 

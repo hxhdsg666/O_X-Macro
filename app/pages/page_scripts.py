@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import i18n, icons, sysdlg, theme
-from ..core import feedback, hotkeys, macros, playback, power, qtguard
+from .. import config, i18n, icons, sysdlg, theme
+from ..core import (feedback, hotkeys, macros, playback, power, qtguard,
+                    target_exec)
 from ..core.binder import BindCapture
 from ..core.keys import KeyBind
 from ..core.recorder import Player
@@ -124,12 +125,14 @@ class EditDialog(QDialog):
         bind = QPushButton("绑定")
         bind.setProperty("variant", "ghost")
         bind.setCursor(Qt.PointingHandCursor)
-        bind.setFixedSize(62, 34)
+        bind.setFixedHeight(34)
+        bind.setMinimumWidth(62)
         bind.clicked.connect(self._capture)
 
         clear = QPushButton("清除")
         clear.setCursor(Qt.PointingHandCursor)
-        clear.setFixedSize(48, 34)
+        clear.setFixedHeight(34)
+        clear.setMinimumWidth(48)
         clear.setStyleSheet(
             f"QPushButton{{background:transparent; border:none; color:{theme.TEXT3};"
             "font-size:12px;}"
@@ -351,22 +354,25 @@ class MacroRow(QFrame):
         self.hot.setVisible(bool(bind))
         h.addWidget(self.hot)
 
-        self.btn_play = QPushButton(i18n.t("回放"))
+        self.btn_play = QPushButton(i18n.t("播放"))
         self.btn_play.setCursor(Qt.PointingHandCursor)
-        self.btn_play.setFixedSize(56, 30)
+        self.btn_play.setFixedHeight(30)
+        self.btn_play.setMinimumWidth(56)
         self.btn_play.clicked.connect(lambda: self.play_clicked.emit(macro))
 
         # 暂停/续接走同一个按钮（回放 → 暂停 → 继续），彻底停止单独一个按钮。
         self.btn_stop = QPushButton(i18n.t("停止"))
         self.btn_stop.setCursor(Qt.PointingHandCursor)
-        self.btn_stop.setFixedSize(46, 30)
+        self.btn_stop.setFixedHeight(30)
+        self.btn_stop.setMinimumWidth(46)
         self.btn_stop.clicked.connect(lambda: self.stop_clicked.emit(macro))
         self.btn_stop.setVisible(False)
         self._style_play(False)
 
         edit = QPushButton(i18n.t("编辑"))
         edit.setCursor(Qt.PointingHandCursor)
-        edit.setFixedSize(40, 30)
+        edit.setFixedHeight(30)
+        edit.setMinimumWidth(44)
         edit.setStyleSheet(
             f"QPushButton{{background:transparent; border:none; border-radius:10px;"
             f"color:{theme.TEXT3}; font-size:12px; padding:0;}}"
@@ -399,30 +405,30 @@ class MacroRow(QFrame):
             self.btn_play.setText(i18n.t("继续"))
             self.btn_play.setStyleSheet(
                 f"QPushButton{{background:{theme.TEXT}; border:none; border-radius:15px;"
-                f"color:{theme.BG}; font-size:12px; font-weight:600; padding:0;}}"
+                f"color:{theme.BG}; font-size:12px; font-weight:600; padding:0 10px;}}"
             )
         elif playing:
             self.btn_play.setText(i18n.t("暂停"))
             self.btn_play.setStyleSheet(
                 f"QPushButton{{background:{theme.INSET}; border:none; border-radius:15px;"
-                f"color:{theme.TEXT}; font-size:12px; padding:0;}}"
+                f"color:{theme.TEXT}; font-size:12px; padding:0 10px;}}"
             )
             self.btn_stop.setStyleSheet(
                 f"QPushButton{{background:transparent; border:1px solid {theme.DANGER};"
-                f"border-radius:15px; color:{theme.DANGER}; font-size:12px; padding:0;}}"
+                f"border-radius:15px; color:{theme.DANGER}; font-size:12px; padding:0 10px;}}"
             )
         elif self._pick_mode:
             # 选择模式下这个按钮只是"把它带过去"，叫「回放」会让人以为点了就跑
             self.btn_play.setText(i18n.t("选择"))
             self.btn_play.setStyleSheet(
                 f"QPushButton{{background:{theme.TEXT}; border:none; border-radius:15px;"
-                f"color:{theme.BG}; font-size:12px; font-weight:600; padding:0;}}"
+                f"color:{theme.BG}; font-size:12px; font-weight:600; padding:0 10px;}}"
             )
         else:
-            self.btn_play.setText(i18n.t("回放"))
+            self.btn_play.setText(i18n.t("播放"))
             self.btn_play.setStyleSheet(
                 f"QPushButton{{background:{theme.INSET}; border:none; border-radius:15px;"
-                f"color:{theme.TEXT}; font-size:12px; padding:0;}}"
+                f"color:{theme.TEXT}; font-size:12px; padding:0 10px;}}"
                 f"QPushButton:hover{{background:{theme.TEXT}; color:{theme.BG};}}"
             )
 
@@ -543,6 +549,9 @@ class ScriptsPage(QWidget):
         # 这期间上一条的 stopped 会迟到，不能拿来清掉新手次的状态。
         self._launching_mid: str | None = None
         self._launch_timer: QTimer | None = None
+        self._prep = target_exec.PlayPreparer(self)   # 与宏页共用同一套目标准备与坐标映射
+        self._active_spec: dict | None = None
+        self._bg_mode = False
         # 暂停态：保留 Player 的断点，按钮显示「继续」，再点从断点接着放。
         self._paused = False
         self._pausing = False
@@ -1025,7 +1034,8 @@ class ScriptsPage(QWidget):
             go = QPushButton("去录一段")
             go.setProperty("variant", "primary")
             go.setCursor(Qt.PointingHandCursor)
-            go.setFixedSize(112, 34)
+            go.setFixedHeight(34)
+            go.setMinimumWidth(112)
             go.clicked.connect(self.record_requested.emit)
             v.addSpacing(4)
             v.addWidget(go, 0, Qt.AlignHCenter)
@@ -1088,6 +1098,7 @@ class ScriptsPage(QWidget):
         if not macro.events:
             self._toast("这条录制没有事件", "error")
             return
+        self._prep.cancel()
         self._cancel_launch()
         self._pausing = False
         self.player.stop()
@@ -1096,49 +1107,76 @@ class ScriptsPage(QWidget):
         self._playing_mid = macro.mid
         self._sync_playing()
         self._select(macro.mid)
-        target = resolve_target(macro.target)
-        if macro.target.get("kind") == "window" and target is None:
-            self._toast("目标窗口没找到，本次走全局输入", "error")
+        # 与宏页共用同一套目标解析：宏自身绑定窗口优先遵守界面规则；
+        # 若宏存为全局但「目标窗口」行明确选了窗口，脚本库回放也切到该窗口。
+        self._active_spec = target_exec.resolve_play_spec(
+            macro.target, prefer_macro_target=False)
 
-        # 脚本库的回放固定单次、固定归位起点：
-        # 全局「循环播放」是宏页的连续跑设置，在库里点一下不该无限跑下去；
-        # 起点不归位就会出现「点了回放但动作不在原地」。
-        opts = playback.opts(target=target, loops=1, anchor=True)
-        self._last_opts = dict(opts)
+        # 脚本库的回放固定单次、固定归位起点；回放范围/倍速/跟随与宏页共享设置。
+        self._last_opts = playback.opts(loops=1, anchor=True)
         self.play_started.emit()
+        self._begin_sequence(macro, resume=False)
 
-        # 全局模式会真的按键盘点鼠标，先把窗口收起再起播，
-        # 否则开始那几下会打在自己窗口上
-        if target is None:
+    def _begin_sequence(self, macro: macros.Macro, *, resume: bool) -> None:
+        """与宏页完全一致的回放准备：收面板 → 激活目标窗口 → 映射坐标 → 开跑。"""
+        if not resume:
+            self._bg_mode = bool(playback.load().get("background", False))
+        self._launching_mid = macro.mid
+
+        def hide_main() -> None:
             win = self.window()
             if win is not None:
                 win.showMinimized()
-            self._launch_timer = QTimer(self)
-            self._launch_timer.setSingleShot(True)
-            self._launch_timer.timeout.connect(
-                lambda: self._launch(macro, target))
-            self._launch_timer.start(180)
-        else:
-            self._launch(macro, target)
+
+        self._prep.start(
+            self._active_spec,
+            macro.events,
+            on_ready=lambda info: self._on_prepared(macro, info, resume),
+            on_failed=lambda msg: self._on_prepare_failed(macro, msg),
+            hide_cb=hide_main,
+            origin_hwnd=0,
+            background=self._bg_mode,
+            allow_fallback=bool(config.get("macro_allow_global_fallback", False)),
+        )
+
+    def _on_prepared(self, macro: macros.Macro, info: dict, resume: bool) -> None:
+        if self._playing_mid != macro.mid:
+            return                          # 准备期间已被停止/急停
+        if info.get("fell_back"):
+            self._toast("目标窗口暂时不可用，本次按全局模式执行", "error")
+        self._launch(macro, info["target"], resume=resume,
+                     events=info.get("events"))
+
+    def _on_prepare_failed(self, macro: macros.Macro, message: str) -> None:
+        if self._playing_mid != macro.mid:
+            return
+        self._launching_mid = None
+        self._playing_mid = None
+        self._clear_pause()
+        self._sync_playing()
+        self._restore_window()
+        self.play_stopped.emit()
+        self._toast(message, "error")
 
     def _cancel_launch(self) -> None:
         """撤掉还没执行的起播定时器（换片 / 起播前按停都要用）。"""
+        self._prep.cancel()
         if self._launch_timer is not None:
             self._launch_timer.stop()
             self._launch_timer = None
 
-    def _launch(self, macro: macros.Macro, target, resume: bool = False) -> None:
+    def _launch(self, macro: macros.Macro, target, resume: bool = False,
+                events: list | None = None) -> None:
         self._launch_timer = None
         if self._launching_mid != macro.mid or self._playing_mid != macro.mid:
             return
         self._launching_mid = None
         try:
-            # 回放参数走全局设置：宏页开的「全程跟随 / 长按压短 / 轨迹重锚 /
-            # 回放范围」在库里回放同样生效。loops 固定 1、anchor 固定归位。
-            opts = dict(self._last_opts or playback.opts(
-                target=target, loops=1, anchor=True))
+            opts = dict(self._last_opts or playback.opts(loops=1, anchor=True))
+            opts["target"] = target
             opts["resume"] = resume
-            self.player.play(macro.events, **opts)
+            evs = macro.events if events is None else events
+            self.player.play(evs, **opts)
             if not resume:
                 self._sync_playing()
         except Exception as exc:                 # noqa: BLE001
@@ -1182,6 +1220,8 @@ class ScriptsPage(QWidget):
         self._clear_pause()
         self._playing_mid = macro.mid
         self._launching_mid = macro.mid
+        self._active_spec = target_exec.resolve_play_spec(
+            macro.target, prefer_macro_target=False)
         self._sync_playing()
         if not power.on():
             self._toast(power.blocked_reason(), "error")
@@ -1190,8 +1230,8 @@ class ScriptsPage(QWidget):
             self._sync_playing()
             return
         self.play_started.emit()
-        # 续接直接起播，面板本来就在前台
-        self._launch(macro, resolve_target(macro.target), resume=True)
+        # 续接也必须先收起本面板并确认目标窗口在前台（和宏页同一套逻辑）
+        self._begin_sequence(macro, resume=True)
 
     def _clear_pause(self) -> None:
         self._paused = False
@@ -1345,6 +1385,7 @@ class ScriptsPage(QWidget):
 
     def shutdown(self) -> None:
         try:
+            self._prep.cancel()
             self.player.stop()
         except Exception:
             pass

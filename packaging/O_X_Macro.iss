@@ -6,7 +6,7 @@
 ; 需要 Inno Setup 6.7+（自定义向导背景图/配色）。
 
 #define MyAppName "O_X Macro"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "O_X"
 #define MyAppURL "https://github.com/hxhdsg666/O_X-Macro"
 #define MyAppExeName "O_X Macro.exe"

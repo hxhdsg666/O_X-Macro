@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import config, i18n, icons, theme
-from ..core import feedback, hotkeys, macros, playback, power, qtguard, unified
+from ..core import (estop, feedback, hotkeys, macros, playback, power, qtguard,
+                    target_exec, unified)
 from ..core.appinfo import (
     activate_hwnd, activate_window, current_app, foreground_handle,
 )
@@ -152,8 +153,12 @@ class MacroPage(ResponsivePage):
         self._macro_hotkeys: dict[str, macros.Macro] = {}
 
         self._state = "idle"          # idle | armed | recording | playing | paused
+        # 目标窗口持久化到 config：以前只活在内存里，重启就丢，换入口也不认。
         self._target: WindowInfo | None = None
         self._target_chosen = False   # 选过「应用全局」也算选过，不再重复弹窗
+        self._load_saved_target()
+        self._rec_client_origin: tuple[int, int] | None = None
+        self._prep = target_exec.PlayPreparer(self)   # 所有回放入口共用的目标准备器
         self._app = "桌面"
         self._macro: macros.Macro | None = None
         self._picked_mid = ""      # 由脚本库「选择」带进来的脚本 id
@@ -168,6 +173,9 @@ class MacroPage(ResponsivePage):
         self._starting = False    # 窗口正在让开、播放线程还没起来的那一小段
         self._win_hidden = False  # 窗口是不是被我们收起来的
         self._ev_cleared = False  # 用户按过「清空」，别让预览自动长回来
+        self._preview_expanded = False     # 脚本预览是否已展开全部事件
+        self._preview_expand_gen = 0       # 分批渲染代号：收起/切脚本/录制即作废未完成批次
+        self._preview_toggle_btn = None    # 预览底部「展开 / 收起」按钮
         self._paused = False      # 按住模式松手停在断点
         self._pausing = False     # 正在切到暂停态，忽略这次 stopped
         self._resuming = False    # 这次启动是断点续接
@@ -295,7 +303,7 @@ class MacroPage(ResponsivePage):
         self.btn_record.setProperty("variant", "primary")
         self.btn_record.setCursor(Qt.PointingHandCursor)
         self.btn_record.setFixedHeight(40)
-        self.btn_record.setFixedWidth(172)
+        self.btn_record.setMinimumWidth(172)   # 不锁死最大宽，英文 Start Recording 完整显示
         self.btn_record.clicked.connect(self._on_primary_action)
         self.btn_note = QLabel("")
         self.btn_note.setAlignment(Qt.AlignCenter)
@@ -354,8 +362,8 @@ class MacroPage(ResponsivePage):
         tv = tips.body()
         tv.setSpacing(4)
         for text in (
-            "后台模式把动作发给目标窗口，不动你的鼠标",
-            "全局模式等价真人操作，回放时别碰键盘鼠标",
+            "选定目标窗口后：自动切到该窗口前台执行，窗口挪动位置也会跟随",
+            f"「应用全局」在当前屏幕执行；回放中按 {estop.hotkey().label} 可随时急停",
         ):
             t = QLabel(f'<span style="color:{theme.ACCENT};">·</span>&nbsp;&nbsp;{text}')
             t.setTextFormat(Qt.RichText)
@@ -450,6 +458,7 @@ class MacroPage(ResponsivePage):
             self.tap_ms.setValue(data["tap_ms"])
         self.sw_anchor.setChecked(data["anchor"])
         self.sw_follow.setChecked(data["follow"])
+        self.sw_background.setChecked(bool(data.get("background", False)))
         self.sw_trim.setChecked(data["trim"])
         self.sw_loop.setChecked(data["loop"])
         self.gap.setValue(data["gap_ms"])
@@ -465,6 +474,7 @@ class MacroPage(ResponsivePage):
             "tap_ms": int(self.tap_ms.value()) if self.sw_tap.isChecked() else 0,
             "anchor": self.sw_anchor.isChecked(),
             "follow": self.sw_follow.isChecked(),
+            "background": self.sw_background.isChecked(),
             "speed": self.speed.slider.value() / 10.0,
             "trim": self.sw_trim.isChecked(),
             "gap_ms": int(self.gap.value()),
@@ -544,7 +554,7 @@ class MacroPage(ResponsivePage):
         self.event_scroll.setWidget(holder)
         v.addWidget(self.event_scroll, 1)
 
-        self._event_rows: list[QLabel] = []
+        self._event_rows: list[QWidget] = []
         self._event_total = 0
 
         self.saved_bar = QWidget()
@@ -585,12 +595,19 @@ class MacroPage(ResponsivePage):
         self.event_empty.setVisible(empty)
         self.event_scroll.setVisible(not empty)
 
-    def _reset_event_rows(self, hint: str = "") -> None:
+    def _clear_rows_widgets(self) -> None:
+        """只清掉列表控件与未完成分批任务，不改动展开状态（供预览重排用）。"""
+        self._preview_expand_gen = getattr(self, "_preview_expand_gen", 0) + 1
+        self._preview_toggle_btn = None
         for row in self._event_rows:
             row.setParent(None)
             row.deleteLater()
         self._event_rows = []
         self._event_total = 0
+
+    def _reset_event_rows(self, hint: str = "") -> None:
+        self._clear_rows_widgets()
+        self._preview_expanded = False
         if hint:
             self._show_event_hint(hint)
         self.ev_count.setText(i18n.t("0 条"))
@@ -655,31 +672,89 @@ class MacroPage(ResponsivePage):
         self._sync_clear_button()
 
     def _show_preview(self) -> None:
-        """空闲时把当前脚本的前几条事件铺在事件流里，别留一大块空白。"""
+        """空闲时展示脚本预览：默认前 10 条；展开后在框内滚动显示全部事件。"""
         if self._state != "idle" or getattr(self, "_ev_cleared", False):
             return
         macro = self._macro
-        self._reset_event_rows()
+        self._clear_rows_widgets()
         if macro is None or not macro.events:
+            self._preview_expanded = False
+            self.ev_count.setText(i18n.t("0 条"))
+            self._set_event_mode(True)
             self._sync_clear_button()
             return                      # 没有脚本就保持居中的空状态
-        shown = macro.events[:10]
-        self._show_event_hint(f"脚本预览 · {macro.name}")
-        for ev in shown:
-            self._append_event(ev, counting=False)
-        rest = len(macro.events) - len(shown)
-        if rest > 0:
-            tail = QLabel(i18n.t(f"…… 还有 {rest} 条"))
-            tail.setStyleSheet(
-                f"color:{theme.TEXT3}; font-size:11px; padding-left:58px;"
-            )
-            self.event_list.insertWidget(self.event_list.count() - 1, tail)
-            self._event_rows.append(tail)
-        self.ev_count.setText(i18n.t(f"{len(macro.events)} 条"))
-        self._set_event_mode(False)
-        self._sync_clear_button()
 
-    def _append_event(self, ev: dict, counting: bool = True) -> None:
+        total = len(macro.events)
+        expanded = bool(self._preview_expanded and total > 10)
+        self._preview_expanded = expanded
+        limit = total if expanded else min(10, total)
+        events = macro.events
+        self._show_event_hint(f"脚本预览 · {macro.name}")
+
+        gen = self._preview_expand_gen
+        batch_size = 150
+        pos = 0
+
+        def _render_batch():
+            nonlocal pos
+            # 切脚本 / 清空 / 收起 / 开始录制后，未完成批次直接作废
+            if gen != self._preview_expand_gen or self._state != "idle":
+                return
+            if self._macro is not macro:
+                return
+            end = min(pos + batch_size, limit)
+            for ev in events[pos:end]:
+                self._append_event(ev, counting=False, cap=False, scroll=False)
+            pos = end
+            if pos < limit:
+                QTimer.singleShot(0, _render_batch)
+                return
+            self._append_preview_toggle(total)
+            self.ev_count.setText(i18n.t(f"{total} 条"))
+            self._set_event_mode(False)
+            self._sync_clear_button()
+
+        _render_batch()
+
+    def _append_preview_toggle(self, total: int) -> None:
+        """底部可点的「展开全部 / 收起预览」按钮（替代原先写死的灰字尾行）。"""
+        if total <= 10:
+            return
+        rest = max(0, total - 10)
+        text = (i18n.t("收起预览 · 只看前 10 条") if self._preview_expanded
+                else i18n.t(f"…… 还有 {rest} 条 · 点击展开"))
+        btn = QPushButton(text)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFocusPolicy(Qt.NoFocus)
+        btn.setMinimumHeight(32)
+        btn.setMinimumWidth(0)
+        btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        btn.setToolTip(i18n.t("点击收起预览，只看前 10 条" if self._preview_expanded
+                              else "点击展开查看全部事件，在框内上下滚动查看"))
+        fg = theme.ACCENT if self._preview_expanded else theme.TEXT2
+        btn.setStyleSheet(
+            f"QPushButton{{background:{theme.INSET}; color:{fg}; border:1px solid {theme.LINE};"
+            "border-radius:8px; font-size:11px; text-align:left; padding:4px 12px 4px 64px; margin-top:4px;}"
+            f"QPushButton:hover{{background:{theme.HOVER}; color:{theme.ACCENT}; border-color:{theme.ACCENT};}}"
+        )
+        btn.clicked.connect(self._toggle_preview_expand)
+        self.event_list.insertWidget(self.event_list.count() - 1, btn)
+        self._event_rows.append(btn)
+        self._preview_toggle_btn = btn
+
+    def _toggle_preview_expand(self) -> None:
+        """点击「还有 N 条」展开全部；展开后点底部按钮收起回前 10 条。"""
+        if self._state != "idle" or self._macro is None:
+            return
+        expanding = not getattr(self, "_preview_expanded", False)
+        self._preview_expanded = expanding
+        self._show_preview()
+        bar = self.event_scroll.verticalScrollBar()
+        if not expanding:
+            bar.setValue(0)
+
+    def _append_event(self, ev: dict, counting: bool = True,
+                      cap: bool = True, scroll: bool = True) -> None:
         kind, text = describe(ev)
         color = {"鼠标": theme.ACCENT, "键盘": theme.WARN,
                  "滚轮": theme.C_SCROLL, "移动": theme.TEXT3}.get(kind, theme.TEXT2)
@@ -692,7 +767,7 @@ class MacroPage(ResponsivePage):
         h.setSpacing(8)
 
         stamp = QLabel(f"{ev.get('t', 0) / 1000:.2f}s")
-        stamp.setFixedWidth(44)
+        stamp.setFixedWidth(56)
         stamp.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         stamp.setStyleSheet(
             f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
@@ -700,14 +775,14 @@ class MacroPage(ResponsivePage):
 
         # 类型列不能写死 28px：中文「鼠标」刚好，英文 Mouse / Wheel /
         # Keyboard 会被裁成「Mous」。按内容给最小宽度，让英文自然撑开。
-        tag = QLabel(kind)
+        tag = QLabel(i18n.t(kind))
         tag.setMinimumWidth(28)
         tag.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         tag.setStyleSheet(f"color:{color}; font-size:11px;")
 
         # 说明列原来不换行：坐标一长（相对 (+12, -8)）右边就被切掉。
         # 允许折行后行高自适应，窗口再窄也能看全。
-        body = QLabel(text)
+        body = QLabel(i18n.t(text))
         body.setWordWrap(True)
         body.setMinimumWidth(0)
         # 这里必须是 Expanding：Ignored 会让横向 sizeHint 归零，
@@ -726,13 +801,16 @@ class MacroPage(ResponsivePage):
         if counting:
             self._event_total += 1
             self.ev_count.setText(i18n.t(f"{self._event_total} 条"))
-        while len(self._event_rows) > 80:
-            old = self._event_rows.pop(0)
-            old.setParent(None)
-            old.deleteLater()
-        bar = self.event_scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
-        self._sync_clear_button()
+        if cap:
+            while len(self._event_rows) > 80:
+                old = self._event_rows.pop(0)
+                old.setParent(None)
+                old.deleteLater()
+        if scroll:
+            bar = self.event_scroll.verticalScrollBar()
+            bar.setValue(bar.maximum())
+        if counting:
+            self._sync_clear_button()
 
     # ==================================================================
     # 右栏：回放 + 目标
@@ -771,10 +849,11 @@ class MacroPage(ResponsivePage):
         self.script_name.setStyleSheet(f"color:{theme.TEXT}; font-size:13px;")
         self.btn_pick = QPushButton("选择")
         self.btn_pick.setCursor(Qt.PointingHandCursor)
-        self.btn_pick.setFixedSize(50, 26)
+        self.btn_pick.setFixedHeight(26)
+        self.btn_pick.setMinimumWidth(50)
         self.btn_pick.setStyleSheet(
             f"QPushButton{{background:{theme.HOVER}; border:none; border-radius:8px;"
-            f"color:{theme.TEXT2}; font-size:12px;}}"
+            f"color:{theme.TEXT2}; font-size:12px; padding:0 6px;}}"
             f"QPushButton:hover{{background:{theme.ACCENT_SOFT}; color:{theme.ACCENT};}}"
         )
         self.btn_pick.clicked.connect(self.pick_script.emit)
@@ -871,12 +950,15 @@ class MacroPage(ResponsivePage):
         body.addWidget(ruled(w1))
         w2, self.sw_loop = switch_row("循环回放", "一直重复，直到停止", False)
         body.addWidget(ruled(w2))
+        wb, self.sw_background = switch_row(
+            "后台投递（实验）", "不抢鼠标直接发消息；QQ/浏览器多不支持，默认关闭", False)
+        body.addWidget(ruled(wb))
 
         # 这些开关是全局回放设置：录制库里点「回放」也用同一套参数，
         # 以前两边各走各的，用户在这边开了开关到那边回放完全没变化。
         self._sync_shared_settings()
         for sw in (self.sw_tap, self.sw_anchor, self.sw_follow,
-                   self.sw_trim, self.sw_loop):
+                   self.sw_trim, self.sw_loop, self.sw_background):
             sw.toggled.connect(self._push_shared_settings)
         self.tap_ms.valueChanged.connect(self._push_shared_settings)
         self.speed.slider.valueChanged.connect(self._push_shared_settings)
@@ -906,7 +988,8 @@ class MacroPage(ResponsivePage):
         self.play_bind.capture_finished.connect(self._resume_watchers)
 
         self.stop_bind = BindField(self._saved_binds["stop"], "绑定停止键",
-                                   "录制、回放都能立刻中断")
+                                   "录制、回放都能立刻中断（按 Esc 可绑回 Esc）",
+                                   allow_esc=True)
         self.stop_bind.bind_changed.connect(
             lambda bind: self._on_bind_changed(bind, "停止键")
         )
@@ -945,21 +1028,63 @@ class MacroPage(ResponsivePage):
 
         self.btn_target = QPushButton("选择")
         self.btn_target.setCursor(Qt.PointingHandCursor)
-        self.btn_target.setFixedSize(52, 26)
+        self.btn_target.setFixedHeight(26)
+        self.btn_target.setMinimumWidth(52)   # 英文 Choose / Change 自适应，不再截字
         self.btn_target.setStyleSheet(
             f"QPushButton{{background:{theme.HOVER}; border:none; border-radius:8px;"
-            f"color:{theme.TEXT2}; font-size:12px;}}"
+            f"color:{theme.TEXT2}; font-size:12px; padding:0 10px;}}"
             f"QPushButton:hover{{background:{theme.ACCENT_SOFT}; color:{theme.ACCENT};}}"
         )
         self.btn_target.clicked.connect(self._pick_target_by_button)
 
         ph.addWidget(self.target_label, 1)
         ph.addWidget(self.btn_target)
-        return form_row("目标窗口", pill, hint="录制时生效")
+        return form_row("目标窗口", pill, hint="录制与回放共用")
 
     # ------------------------------------------------------------------
     # 目标窗口
     # ------------------------------------------------------------------
+    def _load_saved_target(self) -> None:
+        """从 config 恢复上次选择的目标窗口（重启不丢）。"""
+        try:
+            data = config.get("macro_target", None)
+            if not isinstance(data, dict) or not data.get("chosen"):
+                return
+            raw = data.get("target")
+            if raw is None:
+                self._target = None
+                self._target_chosen = True
+                return
+            if isinstance(raw, dict):
+                self._target = WindowInfo(
+                    int(raw.get("hwnd") or 0),
+                    str(raw.get("title") or ""),
+                    str(raw.get("process") or ""),
+                )
+                self._target_chosen = True
+        except Exception:                   # noqa: BLE001
+            self._target = None
+            self._target_chosen = False
+
+    def _save_target(self) -> None:
+        try:
+            raw = None
+            if self._target is not None:
+                raw = {"hwnd": int(self._target.hwnd),
+                       "title": self._target.title,
+                       "process": self._target.process}
+            config.put("macro_target", {"chosen": bool(self._target_chosen),
+                                        "target": raw})
+        except Exception:                   # noqa: BLE001
+            pass
+
+    def _current_client_origin(self) -> tuple[int, int] | None:
+        """录制目标窗口当前客户区左上角屏幕坐标（供 Recorder 记录 rx/ry）。"""
+        if self._target is not None and self._target.hwnd:
+            if self._target.hwnd != int(getattr(self.window(), "winId", lambda: 0)()):
+                return target_exec.client_origin(self._target.hwnd)
+        return None
+
     def _pick_target_by_button(self) -> None:
         if self.choose_target():
             name = self._target.process if self._target else i18n.t("应用全局")
@@ -979,6 +1104,7 @@ class MacroPage(ResponsivePage):
                 return False
             self._target = dlg.result_info
             self._target_chosen = True
+            self._save_target()
             self._sync_target_row()
             return True
         finally:
@@ -1094,6 +1220,9 @@ class MacroPage(ResponsivePage):
         # 总开关热键是常驻监听，脚本热键撞上会同时切换开关
         pk = power.hotkey()
         tokens.add(f"{pk.kind}:{pk.value}".lower())
+        # 全局急停键也是常驻监听，脚本热键绝不能占用它
+        ek = estop.hotkey()
+        tokens.add(f"{ek.kind}:{ek.value}".lower())
         return tokens
 
     def refresh_macro_hotkeys(self) -> None:
@@ -1184,7 +1313,8 @@ class MacroPage(ResponsivePage):
         self._remember_hotkey_origin()
         self.set_macro(macro)
         self._toast_msg(f"回放 · {macro.name}")
-        self.play()
+        # 单宏热键优先按这条宏自己绑定的目标窗口执行（微信宏去微信、QQ 宏去 QQ）
+        self.play(prefer_macro_target=True)
 
     # ==================================================================
     # 状态与文案
@@ -1322,7 +1452,13 @@ class MacroPage(ResponsivePage):
         self.hud.hide_hud()
         # 热键在游戏里发起的：不管设置怎么配，都把焦点还给游戏，别甩回主界面。
         # 注意这里要走互斥分支——_show_window 会 raise/activate 主窗口。
-        if self._started_outside:
+        if self._started_outside and self._active_spec:
+            # 本次明确切到了指定目标窗口（如从微信按热键去 QQ 发言）：
+            # 结束后停留在目标窗口让用户直接看到结果，不抢回原软件、也不弹回面板。
+            self._started_outside = False
+            self._origin_hwnd = 0
+            self._hotkey_target = None
+        elif self._started_outside:
             self._restore_origin_focus()
         elif not was_playing or feedback.on("restore_after_play"):
             self._show_window()
@@ -1367,6 +1503,7 @@ class MacroPage(ResponsivePage):
                     self._target = self._hotkey_target
                     self._target_chosen = True
                     self._hotkey_target = None
+                    self._save_target()
                     self._sync_target_row()
                     self._toast_msg(f"目标：{self._target.process or self._target.title}")
                 elif not self.choose_target():
@@ -1428,7 +1565,11 @@ class MacroPage(ResponsivePage):
         if unified.enabled():
             # 统一触发的开始键也别录进去，否则回放时会自己触发自己
             exclude.add(unified.start().value.lower())
+        # 急停键（默认 Esc，改绑后按新键算）永远不录进宏；Recorder 内部也会再查一次
+        exclude.update(estop.excluded_key_values())
         self.recorder.set_exclusions(self._own_rects(), exclude)
+        self.recorder.client_origin_getter = self._current_client_origin
+        self._rec_client_origin = self._current_client_origin()
         self._clear_events()
         self.saved_bar.hide()
         self._count = 0
@@ -1505,7 +1646,9 @@ class MacroPage(ResponsivePage):
         target = ({"kind": "global"} if self._target is None or not self._target_chosen
                   else {"kind": "window", "hwnd": self._target.hwnd,
                         "title": self._target.title,
-                        "process": self._target.process})
+                        "process": self._target.process,
+                        "cx": self._rec_client_origin[0] if self._rec_client_origin else None,
+                        "cy": self._rec_client_origin[1] if self._rec_client_origin else None})
         macro = macros.save_macro(
             macros.default_name(self._app), self._app, events, duration, target
         )
@@ -1552,7 +1695,28 @@ class MacroPage(ResponsivePage):
         else:
             self.play()
 
-    def play(self) -> None:
+    def _ui_target_spec(self) -> dict | None:
+        if self._target is None:
+            return None
+        return {"kind": "window", "hwnd": self._target.hwnd,
+                "title": self._target.title, "process": self._target.process}
+
+    def _resolve_play_spec(self, prefer_macro_target: bool = False) -> dict | None:
+        """统一决定本次回放的目标窗口 spec（None 表示全局模式）。
+
+        规则：
+          - 单宏热键触发且宏自己绑定了窗口 → 用宏绑定的窗口（微信宏去微信、QQ 宏去 QQ）；
+          - 用户在「目标窗口」行明确选了某个窗口 → 优先用这个窗口（宏页选了再执行必生效）；
+          - 用户明确选了「应用全局」→ 走全局（外部热键发起时落回热键按下时的前台软件）；
+          - 用户没动过目标行 → 用宏录制时保存的目标窗口；宏也是全局才走纯全局。
+        """
+        # 与脚本库共用 target_exec.resolve_play_spec（内部读 config.macro_target，
+        # 与内存 _target/_target_chosen 通过 _save_target 实时同步，含 cx/cy 安全继承）。
+        macro_target = (self._macro.target or {}) if self._macro is not None else {}
+        return target_exec.resolve_play_spec(
+            macro_target, prefer_macro_target=prefer_macro_target)
+
+    def play(self, prefer_macro_target: bool = False) -> None:
         if self._state == "playing":
             return
         if not power.on():
@@ -1583,20 +1747,16 @@ class MacroPage(ResponsivePage):
         # 真开跑了就不再是"待确认的选择"：此后取消选择不该清掉正在用的脚本
         self._picked_mid = ""
         self._events = list(self._macro.events)
-        target = None
-        spec = self._macro.target or {}
-        if spec.get("kind") == "window":
-            target = resolve_target(spec)
-            if target is None:
-                self._toast_msg("目标窗口没找到，本次改用全局模式", "error")
-            elif target.is_minimized():
-                self._toast_msg("目标窗口处于最小化，后台投递可能无效", "error")
+        self._active_spec = self._resolve_play_spec(prefer_macro_target)
 
         self._state = "playing"
         self._sync_ui()
         self._set_state_text("回放中", theme.ACCENT)
         self._refresh_hint()
-        self.playback_card.set_sub(i18n.t("后台执行 · 不影响前台" if target else "全局输入"))
+        self.playback_card.set_sub(
+            i18n.t("后台投递 · 实验模式" if self.sw_background.isChecked()
+                   else ("已绑定目标窗口" if self._active_spec else "全局输入"))
+        )
         self.progress.reset()
         self.play_info.setText(f"0 / {len(self._events)}")
         self._t0 = time.perf_counter()
@@ -1606,7 +1766,7 @@ class MacroPage(ResponsivePage):
         self._update_hud()
         feedback.play("start")
 
-        # 参数先定格，免得窗口收起这 180ms 里还有改动
+        # 参数先定格，免得准备窗口期间用户又改了开关
         kinds = set()
         if self.play_scope.is_checked(0):
             kinds.add("keyboard")
@@ -1614,15 +1774,12 @@ class MacroPage(ResponsivePage):
             kinds.add("clicks")
         if self.play_scope.is_checked(2):
             kinds.add("moves")
-        # 回放参数统一走全局设置：宏页和录制库用同一套，
-        # 用户在任意一处改了开关，另一处回放立刻跟着变。
         self._push_shared_settings()
         opts = playback.opts(
             speed=self.speed.slider.value() / 10.0,
             loops=999999 if self.sw_loop.isChecked() else 1,
             gap_ms=self.gap.value(),
             trim_lead=self.sw_trim.isChecked(),
-            target=target,
             kinds=kinds,
             tap_ms=int(self.tap_ms.value()) if self.sw_tap.isChecked() else 0,
             anchor=self.sw_anchor.isChecked(),
@@ -1631,60 +1788,51 @@ class MacroPage(ResponsivePage):
         self._last_opts = opts
         self._resuming = False
         self._starting = True
-        if target is None:
-            # 全局模式会真的按键盘点鼠标：先让窗口退下去，等它让开了再开跑，
-            # 否则前几十毫秒的动作会打在自己窗口上。
-            # 关键：最小化只把面板藏起来，并不会把焦点交还游戏；SendInput 是
-            # 发给当前前台窗口的，焦点留在桌面时游戏里就「一点没动」。
-            # 回放前主动激活目标窗口（脚本自带 → 录制时选的），全局没绑定也
-            # 尝试录制目标，让相对位移真正落到要操作的应用上。
-            self._refocus_before_play(spec)
-            self._hide_window()
-            self._launch_timer = QTimer(self)
-            self._launch_timer.setSingleShot(True)
-            self._launch_timer.timeout.connect(lambda: self._launch(opts))
-            self._launch_timer.start(180)
+        self._begin_play_sequence(self._events, resume=False)
+
+    def _begin_play_sequence(self, events: list[dict], *, resume: bool) -> None:
+        """所有回放（首次/续接）统一经过 PlayPreparer：先确认目标前台与坐标再开跑。"""
+        self._starting = True
+        self._prep.start(
+            getattr(self, "_active_spec", None),
+            events,
+            on_ready=lambda info: self._on_prepared(info, resume),
+            on_failed=self._on_prepare_failed,
+            hide_cb=self._hide_window,
+            origin_hwnd=self._origin_hwnd if self._started_outside else 0,
+            background=self.sw_background.isChecked(),
+            allow_fallback=bool(config.get("macro_allow_global_fallback", False)),
+        )
+
+    def _on_prepared(self, info: dict, resume: bool) -> None:
+        if self._state != "playing":
+            return                          # 准备期间已被用户停止/急停
+        if info.get("fell_back"):
+            self._toast_msg("目标窗口暂时不可用，本次按全局模式执行", "error")
+        if info.get("mode") == "background":
+            self.playback_card.set_sub(i18n.t("后台执行 · 不抢鼠标"))
+        elif getattr(self, "_active_spec", None):
+            self.playback_card.set_sub(i18n.t("前台执行 · 目标窗口"))
         else:
-            self._launch(opts)
+            self.playback_card.set_sub(i18n.t("全局输入"))
+        opts = dict(self._last_opts)
+        opts["target"] = info["target"]     # 前台真实输入为 None；后台模式为 WindowTarget
+        self._resuming = bool(resume)
+        self._launch(opts, info.get("events") or self._events)
 
-    def _refocus_before_play(self, spec: dict) -> None:
-        """全局回放前把焦点交还目标窗口，避免输入全打在桌面上。"""
-        # 外部热键发起的，焦点本来就在游戏，别抢
-        if getattr(self, "_started_outside", False):
-            return
-        candidates: list[dict] = []
-        if isinstance(spec, dict):
-            candidates.append(spec)
-        if self._target_chosen and self._target is not None:
-            candidates.append({
-                "kind": "window", "hwnd": self._target.hwnd,
-                "title": self._target.title, "process": self._target.process,
-            })
-        for candidate in candidates:
-            if str(candidate.get("kind") or "") != "window":
-                continue
-            try:
-                w = resolve_target(candidate)
-                if w is not None and activate_hwnd(w.hwnd):
-                    return
-            except Exception:                       # noqa: BLE001
-                continue
-        # 没有显式目标时，用热键按下瞬间记下的前台窗口兜底
-        hot = getattr(self, "_hotkey_target", None)
-        if hot is not None:
-            try:
-                activate_hwnd(hot.hwnd)
-            except Exception:                       # noqa: BLE001
-                pass
+    def _on_prepare_failed(self, message: str) -> None:
+        self._starting = False
+        self._fail(message)
 
-    def _launch(self, opts: dict) -> None:
+    def _launch(self, opts: dict, events: list | None = None) -> None:
         if hasattr(self, "_launch_timer") and self._launch_timer is not None:
             self._launch_timer.stop()
         self._starting = False
         if self._state != "playing":
             return
         try:
-            self.player.play(self._events, **opts, resume=self._resuming)
+            evs = self._events if events is None else events
+            self.player.play(evs, **opts, resume=self._resuming)
             self._resuming = False
         except Exception as exc:                 # noqa: BLE001
             self._fail(f"回放启动失败：{exc}")
@@ -1698,7 +1846,8 @@ class MacroPage(ResponsivePage):
             return
         self._pausing = True         # 挡住这次 player.pause() 发出的 stopped
         if self._starting:
-            # 窗口还在让开、播放线程没起来：取消这次启动，断点就当从头
+            # 还在准备窗口/播放线程没起来：取消这次启动，断点就当从头
+            self._prep.cancel()
             if hasattr(self, "_launch_timer") and self._launch_timer is not None:
                 self._launch_timer.stop()
             self._starting = False
@@ -1747,9 +1896,9 @@ class MacroPage(ResponsivePage):
         self._tick.start()
         self._watchdog.start()
         feedback.play("start")
-        # 续接不再等 180ms 让窗口：暂停期间面板已经回到前台，用户再按
-        # 就是要立刻接着跑；真要防误触，按停止键即可。
-        self._launch(self._last_opts)
+        # 续接同样要先收起本面板并切回目标窗口！
+        # 以前续接直接在面板还在前台时起播，真实键鼠全打在自己软件界面上。
+        self._begin_play_sequence(self._events, resume=True)
 
     def _clear_pause(self) -> None:
         self._paused = False
@@ -1807,6 +1956,7 @@ class MacroPage(ResponsivePage):
     def _load_latest(self) -> None:
         items = macros.list_macros()
         self._ev_cleared = False
+        self._preview_expanded = False
         self._macro = items[0] if items else None
         self._events = list(self._macro.events) if self._macro else []
         self._restore_stats()
@@ -1832,6 +1982,7 @@ class MacroPage(ResponsivePage):
             self._restore_stats()
             self.playing_changed.emit(False)
         self._ev_cleared = False
+        self._preview_expanded = False
         self._macro = macro
         self._events = list(macro.events) if macro is not None else []
         self._restore_stats()
@@ -2008,6 +2159,7 @@ class MacroPage(ResponsivePage):
         self._update_hud()
 
     def stop_all(self) -> None:
+        self._prep.cancel()         # 取消尚在准备阶段（等窗口切换）的起播，防止停了又起
         if self._state == "paused":
             # 彻底结束：清掉断点，下次从头
             self.player.stop()
@@ -2041,13 +2193,18 @@ class MacroPage(ResponsivePage):
                 self.playing_changed.emit(False)
                 return
             self.player.stop()
-            self.playing_changed.emit(False)
+            if not self.player.is_running():
+                # 播放线程已退出（或尚未真正起线程）：立即复位界面，不等异步回声
+                self._on_played()
+            else:
+                self.playing_changed.emit(False)
 
     def shutdown(self) -> None:
         # 关窗走两次（用户连点关闭、Qt 退出时再补一次）不能重复操作已销毁的浮条
         if self._closed:
             return
         self._closed = True
+        self._prep.cancel()
         for fn in (self.recorder.stop, self.player.stop,
                    self.watcher.stop, self.macro_watcher.stop):
             try:

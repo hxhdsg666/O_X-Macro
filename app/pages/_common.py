@@ -253,11 +253,13 @@ class BindField(QWidget):
     capture_started = Signal()
     capture_finished = Signal()
 
-    def __init__(self, bind: KeyBind, title: str, hint: str, parent=None):
+    def __init__(self, bind: KeyBind, title: str, hint: str, parent=None,
+                 allow_esc: bool = False):
         super().__init__(parent)
         self._bind = bind
         self._title = title
         self._hint = hint
+        self._allow_esc = bool(allow_esc)
 
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
@@ -272,7 +274,8 @@ class BindField(QWidget):
         self.btn.setProperty("variant", "ghost")
         self.btn.setProperty("compact", True)
         self.btn.setCursor(Qt.PointingHandCursor)
-        self.btn.setFixedSize(62, 36)
+        self.btn.setFixedHeight(36)
+        self.btn.setMinimumWidth(62)
         self.btn.clicked.connect(self._capture)
 
         h.addWidget(self.chip, 1)
@@ -284,7 +287,8 @@ class BindField(QWidget):
     def _capture(self) -> None:
         self.capture_started.emit()
         try:
-            dlg = BindCapture(self.window(), self._title, self._hint)
+            dlg = BindCapture(self.window(), self._title, self._hint,
+                              allow_esc=self._allow_esc)
             if dlg.exec() == QDialog.Accepted and dlg.result_bind is not None:
                 self._bind = dlg.result_bind
                 self.chip.setText(self._bind.label)

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import config, i18n, icons, theme
-from ..core import hotkeys, power, unified
+from ..core import estop, hotkeys, power, unified
 from ..core.clicker import ClickConfig, ClickerEngine, TriggerWatcher
 from ..core.keys import DEFAULT_OUTPUT, DEFAULT_TRIGGER, KeyBind
 from ..core.picker import NameCoordDialog, ScreenPicker
@@ -98,36 +98,38 @@ class CoordRow(QFrame):
         self._preset = preset
         self._active = False
         self.setObjectName("CoordRow")
-        self.setFixedHeight(38)
+        self.setFixedHeight(40)
 
         h = QHBoxLayout(self)
         h.setContentsMargins(10, 0, 6, 0)
         h.setSpacing(8)
 
         self.name = QLabel(preset.name)
-        self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:12px;")
+        self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:13px;")
 
         self.coord = QLabel(f"{preset.x}, {preset.y}")
         self.coord.setStyleSheet(
-            f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
+            f"color:{theme.TEXT3}; font-size:12px; font-family:{theme.MONO};"
         )
-        self.coord.setFixedWidth(86)
+        self.coord.setFixedWidth(96)
         self.coord.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-        self.apply_btn = QPushButton("套用")
+        self.apply_btn = QPushButton(i18n.t("套用"))
         self.apply_btn.setCursor(Qt.PointingHandCursor)
-        # 两种状态同宽，避免套用/取消切换时整行控件跳动
-        self.apply_btn.setFixedSize(62, 24)
+        # 两种状态同宽，避免套用/取消切换时整行控件跳动；
+        # 必须显式清零全局 QPushButton 的 7px 14px 内边距，
+        # 否则「取消套用」四个字会被压进 34x10px 的绘制区而变形裁切。
+        self.apply_btn.setFixedSize(78, 26)
         self.apply_btn.setToolTip(i18n.t("用这个坐标作为点击位置"))
         self.apply_btn.clicked.connect(self._on_apply_clicked)
 
         del_btn = QPushButton("×")
         del_btn.setCursor(Qt.PointingHandCursor)
-        del_btn.setFixedSize(22, 22)
+        del_btn.setFixedSize(24, 24)
         del_btn.setToolTip(i18n.t("删除这个预设"))
         del_btn.setStyleSheet(
             f"QPushButton{{background:transparent; border:none; color:{theme.TEXT3};"
-            "font-size:14px;}"
+            "font-size:14px; padding:0;}"
             f"QPushButton:hover{{color:{theme.DANGER};}}"
         )
         del_btn.clicked.connect(lambda: self.delete_clicked.emit(self._preset))
@@ -159,33 +161,33 @@ class CoordRow(QFrame):
                 f"QFrame#CoordRow{{background:{theme.ACCENT_SOFT}; border:none;"
                 f"border-left:3px solid {theme.ACCENT}; border-radius:7px;}}"
             )
-            # 12px 下 font-weight:600 会走合成粗体，字形倾斜；这里只用颜色区分
-            self.name.setStyleSheet(f"color:{theme.ACCENT}; font-size:12px;")
+            # 13px 下 font-weight:600 会走合成粗体，字形倾斜；这里只用颜色区分
+            self.name.setStyleSheet(f"color:{theme.ACCENT}; font-size:13px;")
             self.coord.setStyleSheet(
-                f"color:{theme.ACCENT}; font-size:11px; font-family:{theme.MONO};"
+                f"color:{theme.ACCENT}; font-size:12px; font-family:{theme.MONO};"
             )
             self.apply_btn.setText(i18n.t("取消套用"))
             self.apply_btn.setCursor(Qt.PointingHandCursor)
             self.apply_btn.setToolTip(i18n.t("取消使用这个坐标，回到跟随鼠标"))
             self.apply_btn.setStyleSheet(
                 f"QPushButton{{background:transparent; border:1px solid {theme.ACCENT};"
-                f"border-radius:7px; color:{theme.ACCENT}; font-size:12px;}}"
+                f"border-radius:7px; color:{theme.ACCENT}; font-size:12px; padding:0 8px;}}"
                 f"QPushButton:hover{{background:{theme.ACCENT_SOFT};}}"
             )
         else:
             self.setStyleSheet(
                 "QFrame#CoordRow{background:transparent; border:none; border-radius:7px;}"
             )
-            self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:12px;")
+            self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:13px;")
             self.coord.setStyleSheet(
-                f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
+                f"color:{theme.TEXT3}; font-size:12px; font-family:{theme.MONO};"
             )
             self.apply_btn.setText(i18n.t("套用"))
             self.apply_btn.setCursor(Qt.PointingHandCursor)
             self.apply_btn.setToolTip(i18n.t("用这个坐标作为点击位置"))
             self.apply_btn.setStyleSheet(
                 f"QPushButton{{background:{theme.ACCENT_SOFT}; border:none; border-radius:7px;"
-                f"color:{theme.ACCENT}; font-size:12px;}}"
+                f"color:{theme.ACCENT}; font-size:12px; padding:0 8px;}}"
                 f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
             )
 
@@ -348,7 +350,7 @@ class ClickerPage(ResponsivePage):
         self.btn_start.setProperty("variant", "primary")
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.setFixedHeight(40)
-        self.btn_start.setFixedWidth(172)
+        self.btn_start.setMinimumWidth(172)   # 英文 Start Clicking 自适应不截字
         self.btn_start.clicked.connect(self.toggle)
         self.btn_note = QLabel("")
         self.btn_note.setAlignment(Qt.AlignCenter)
@@ -446,7 +448,7 @@ class ClickerPage(ResponsivePage):
         # 只留两条最容易被忽略的：侧键也能绑、Esc 随时能停
         for text in (
             "点「绑定」后按任意键或鼠标侧键，侧键同样能绑",
-            "Esc 是全局急停，任何时候都能立刻停下",
+            f"{estop.hotkey().label} 是全局急停，任何时候都能立刻停下",
         ):
             t = QLabel(f'<span style="color:{theme.ACCENT};">·</span>&nbsp;&nbsp;{text}')
             t.setTextFormat(Qt.RichText)
@@ -540,7 +542,7 @@ class ClickerPage(ResponsivePage):
         self.presets_card.set_sub(text)
         if self.presets_card.sub_label is not None:
             self.presets_card.sub_label.setStyleSheet(
-                f"color:{colors[tone]}; font-size:11px;"
+                f"color:{colors[tone]}; font-size:12px;"
             )
 
     def _refresh_presets(self) -> None:
@@ -585,7 +587,7 @@ class ClickerPage(ResponsivePage):
 
         if fixed and self._active_preset is not None:
             self._set_presets_sub(
-                f"● 已锁定 {self._active_preset.name}（{self._active_preset.x}, {self._active_preset.y}）",
+                i18n.t(f"● 已锁定 {self._active_preset.name}（{self._active_preset.x}, {self._active_preset.y}）"),
                 "active",
             )
         elif fixed:
@@ -720,7 +722,7 @@ class ClickerPage(ResponsivePage):
             self._note_timer.stop()
         if hasattr(self, "btn_note"):
             self.btn_note.setText(
-                f"{i18n.t('触发')} {self._trigger.label}  ·  Esc {i18n.t('急停')}"
+                f"{i18n.t('触发')} {self._trigger.label}  ·  {estop.hotkey().label} {i18n.t('急停')}"
             )
         rhythm = i18n.t(RHYTHMS[self.rhythm_seg.index()][1])
         pos = i18n.t("固定坐标") if self.pos_seg.index() == 1 else i18n.t("跟随鼠标")
@@ -771,7 +773,7 @@ class ClickerPage(ResponsivePage):
         # 输出键和触发键相同时，运行期间屏蔽触发，否则会自己触发自己
         self.watcher.set_trigger_enabled(not same)
         if same:
-            self._note("触发键与输出键相同，运行期间触发键已临时屏蔽；按 Esc 或「停止」结束")
+            self._note(f"触发键与输出键相同，运行期间触发键已临时屏蔽；按 {estop.hotkey().label} 或「停止」结束")
 
         self.engine.start(self._build_config())
 
