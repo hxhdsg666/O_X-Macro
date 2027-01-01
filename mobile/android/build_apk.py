@@ -31,8 +31,8 @@ OUT = os.path.join(ROOT, 'output')
 TOOLS = os.path.join(REPO, 'design', 'redesign', 'android_tools')
 STAGE = os.path.join(tempfile.gettempdir(), 'huxuh_macro_android_build')
 BUILD = os.path.join(STAGE, 'build')
-VERSION = '1.3.1'
-VERSION_CODE = '4'
+VERSION = '1.3.2'
+VERSION_CODE = '5'
 # 固定签名密钥放在仓库内持久目录（绝不能放临时 STAGE，否则每次构建换签名 → 覆盖安装失败 → 卸载重装丢无障碍授权）
 KEYSTORE_DIR = os.path.join(ROOT, 'keystore')
 KEYSTORE_FILE = os.path.join(KEYSTORE_DIR, 'huxuh_mobile.keystore')
