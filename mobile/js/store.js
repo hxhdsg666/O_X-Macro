@@ -9,6 +9,7 @@
         theme: 'muyun', lang: 'zh', power: true, powerHotkey: '', estopHotkey: '',
         haptics: true, keepAwake: true, floatingBall: true, sound: true, volume: 60,
         unifiedEnabled: false, unifiedScope: 'all', unifiedMode: 'toggle', unifiedHotkey: '', allowConflicts: false,
+        branches: { clicker: true, macro: true, scripts: true }, animations: true,
         wallpaper: '', wallpaperOpacity: 18, workspace: 0, ballAutoHide: false, showPointMarks: true,
         floatMode: 'compact', floatPrevMode: 'compact', floatModules: { ck: true, pts: true, pb: true, ai: true }, floatCollapsed: {}
       },
@@ -18,7 +19,7 @@
         { name: '工作区 3', clicker: null, macro: null }
       ],
       clicker: {
-        intervalMs: 100, intervalUnit: 'ms', rhythm: 'steady', jitter: 0, repeat: 0, delayMs: 0,
+        intervalMs: 100, intervalUnit: 'ms', rhythm: 'steady', jitter: 0, repeat: 0, multiCycles: 0, delayMs: 0,
         outputMode: 'tap', holdMs: 0, triggerMode: 'toggle', triggerHotkey: '',
         posMode: 'fixed', point: { x: 0.5, y: 0.5 }, pointSet: false, points: [], multiMode: 'sequence', multiResume: false, lastPointIdx: 0, presetId: null, presets: []
       },
@@ -75,6 +76,10 @@
     if (!Array.isArray(base.clicker.points)) base.clicker.points = [];
     if (base.clicker.multiMode !== 'parallel' && base.clicker.multiMode !== 'sequence') base.clicker.multiMode = 'sequence';
     if (base.settings.showPointMarks === undefined) base.settings.showPointMarks = true;
+    if (!isObj(base.settings.branches)) base.settings.branches = { clicker: true, macro: true, scripts: true };
+    ['clicker', 'macro', 'scripts'].forEach(function (k) { base.settings.branches[k] = base.settings.branches[k] !== false; });
+    base.settings.animations = base.settings.animations !== false;
+    base.clicker.multiCycles = Math.max(0, Math.round(Number(base.clicker.multiCycles) || 0));
     if (!Array.isArray(base.workspaces)) base.workspaces = defaults().workspaces;
     if (!isObj(base.ai.keys)) base.ai.keys = {};
     if (!Array.isArray(base.ai.sessions)) base.ai.sessions = [];

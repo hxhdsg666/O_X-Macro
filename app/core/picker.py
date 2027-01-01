@@ -47,6 +47,7 @@ class ScreenPicker(QDialog):
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Dialog
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setProperty("_hx_no_anim", True)   # 全屏取点层不播弹窗位移/透明动画
         self.setCursor(Qt.CrossCursor)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -210,6 +211,68 @@ class NameCoordDialog(QDialog):
         self.name = self.edit.text().strip() or "未命名"
         self.accept()
 
+
+class NameSchemeDialog(QDialog):
+    """给要保存的多点位方案起个名字。"""
+
+    def __init__(self, parent, default_name: str, summary: str = ""):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setModal(True)
+        self.setFixedSize(340, 186)
+        self.name = ""
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(22, 20, 22, 18)
+        outer.setSpacing(0)
+
+        title = QLabel(i18n.t("保存点位方案"))
+        title.setStyleSheet(
+            f"color:{theme.TEXT}; font-family:{theme.DISPLAY}; font-size:17px;"
+        )
+        sub = QLabel(summary)
+        sub.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:12px; font-family:{theme.MONO};"
+        )
+        outer.addWidget(title)
+        outer.addSpacing(4)
+        outer.addWidget(sub)
+        outer.addSpacing(14)
+
+        self.edit = QLineEdit(default_name)
+        self.edit.setStyleSheet(
+            f"QLineEdit{{background:{theme.INSET}; border:none; border-radius:10px;"
+            f"color:{theme.TEXT}; padding:10px 12px; font-size:13px;"
+            f"selection-background-color:{theme.ACCENT}; selection-color:#FFFFFF;}}"
+            f"QLineEdit:focus{{background:{theme.CARD2};}}"
+        )
+        self.edit.returnPressed.connect(self._accept)
+        outer.addWidget(self.edit)
+        outer.addSpacing(14)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addStretch(1)
+        cancel = QPushButton(i18n.t("取消"))
+        cancel.setProperty("variant", "ghost")
+        cancel.setCursor(Qt.PointingHandCursor)
+        cancel.setFixedHeight(34)
+        cancel.clicked.connect(self.reject)
+        save = QPushButton(i18n.t("保存"))
+        save.setProperty("variant", "primary")
+        save.setCursor(Qt.PointingHandCursor)
+        save.setFixedHeight(34)
+        save.clicked.connect(self._accept)
+        row.addWidget(cancel)
+        row.addWidget(save)
+        outer.addLayout(row)
+
+    def _accept(self):
+        self.name = self.edit.text().strip() or "未命名"
+        self.accept()
+
     def showEvent(self, e):
         super().showEvent(e)
         self.edit.selectAll()
@@ -273,6 +336,7 @@ class MultiPointPicker(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setProperty("_hx_no_anim", True)   # 全屏多点取点层不播弹窗动画
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         screen = QGuiApplication.primaryScreen()
@@ -576,7 +640,10 @@ class PointMarksOverlay(QWidget):
 
     def __init__(self):
         super().__init__(None)
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+            | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+        )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
@@ -590,6 +657,49 @@ class PointMarksOverlay(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._on_timer)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._ensure_click_through()
+        # Qt 在首次 show 完成后可能重算一次 Win32 样式，下一轮事件循环再兜底一次
+        QTimer.singleShot(0, self._ensure_click_through)
+
+    def _ensure_click_through(self) -> None:
+        """强制 Win32 鼠标穿透（WS_EX_TRANSPARENT）。
+
+        只用 Qt.WA_TransparentForMouseEvents 时，分层窗口（WS_EX_LAYERED）在 Windows 上
+        只对 alpha=0 的像素自动放行；画出来的编号圆圈 alpha>0，会同时挡住用户自己的
+        鼠标和连点器的模拟点击。这里显式补上 WS_EX_TRANSPARENT / NOACTIVATE。
+        使用独立 WinDLL 实例设置 argtypes，避免污染全局 ctypes.windll.user32。
+        """
+        if os.name != "nt":
+            return
+        try:
+            hwnd = int(self.winId())
+            if hwnd <= 0:
+                return
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            u32.GetWindowLongW.restype = ctypes.c_long
+            u32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+            u32.SetWindowLongW.restype = ctypes.c_long
+            u32.SetWindowPos.argtypes = [
+                wintypes.HWND, wintypes.HWND,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+            ]
+            u32.SetWindowPos.restype = wintypes.BOOL
+            gwl_exstyle = -20
+            ex = int(u32.GetWindowLongW(hwnd, gwl_exstyle)) & 0xFFFFFFFF
+            need = 0x00000020 | 0x00080000 | 0x08000000 | 0x00000080  # TRANSPARENT | LAYERED | NOACTIVATE | TOOLWINDOW
+            new_ex = (ex | need) & 0xFFFFFFFF
+            if (ex & need) != need:
+                signed_ex = new_ex - 0x100000000 if new_ex >= 0x80000000 else new_ex
+                u32.SetWindowLongW(hwnd, gwl_exstyle, signed_ex)
+            # HWND_TOPMOST（不激活、不改尺寸位置）确保置顶且刷新扩展样式
+            topmost = wintypes.HWND(ctypes.c_void_p(-1).value)
+            u32.SetWindowPos(hwnd, topmost, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0020)
+        except Exception:
+            pass
 
     def set_points(self, pts, mode: str = "sequence") -> None:
         self._points = [(int(x), int(y)) for x, y in (pts or [])]

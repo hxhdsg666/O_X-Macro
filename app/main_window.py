@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from . import __app_name__, __release_name__, __version__, config, i18n, icons, theme
+from . import __app_name__, __release_name__, __version__, config, i18n, icons, motion, theme
 from .core import backup, estop, feedback, hotkeys, power, qtguard, unified
 from .core import wallpaper as wallpaper_core
 from .core.recorder import BindWatcher
@@ -49,6 +49,8 @@ class WorkspaceWindow(QWidget):
         self.index = index
         self.page = page
         self.setWindowTitle(f"{title} #{wid} · {__app_name__}")
+        self._title_key = title
+        self._title_num = wid
         self.setWindowIcon(icons.brand_icon())
         self.setStyleSheet(theme.qss())
         self.setMinimumSize(720, 520)
@@ -65,6 +67,7 @@ class WorkspaceWindow(QWidget):
         bh.setContentsMargins(14, 0, 10, 0)
         bh.setSpacing(8)
         lab = QLabel(f"{title} #{wid}")
+        lab.setProperty("ws_role", "title")
         lab.setStyleSheet(
             f"color:{theme.TEXT}; font-size:14px; font-weight:700; background:transparent;")
         bh.addWidget(lab)
@@ -74,6 +77,7 @@ class WorkspaceWindow(QWidget):
         bh.addWidget(self.lb_status)
         bh.addStretch(1)
         hint = QLabel(i18n.t("独立运行 · 全局热键由主窗管理"))
+        hint.setProperty("ws_role", "hint")
         hint.setStyleSheet(
             f"color:{theme.TEXT3}; font-size:11px; background:transparent;")
         bh.addWidget(hint)
@@ -91,10 +95,25 @@ class WorkspaceWindow(QWidget):
         root.addWidget(bar)
         root.addWidget(content, 1)
 
+    def retranslate(self) -> None:
+        """语言切换后重翻独立窗口的固定文案（主窗 rebuild 不会经过这里）。"""
+        title = i18n.t(self._title_key)
+        self.setWindowTitle(f"{title} #{self._title_num} · {__app_name__}")
+        for lab in self.findChildren(QLabel):
+            if lab is self.lb_status:
+                self.lb_status.setText(i18n.t(self.lb_status.text()))
+            elif lab.property("ws_role") == "title":
+                lab.setText(f"{title} #{self._title_num}")
+            elif lab.property("ws_role") == "hint":
+                lab.setText(i18n.t("独立运行 · 全局热键由主窗管理"))
+        self.btn_top.setText(i18n.t("置顶"))
+        self.btn_close.setText(i18n.t("关闭窗口"))
+
     def set_status(self, text: str, active: bool = False) -> None:
-        self.lb_status.setText(str(text) if text else i18n.t("空闲"))
+        self.lb_status.setText(i18n.t(str(text)) if text else i18n.t("空闲"))
         self.lb_status.setStyleSheet(
             f"color:{theme.ACCENT if active else theme.TEXT2}; font-size:11px; background:transparent;")
+        motion.flash(self.lb_status)
 
     def _on_top(self, on: bool) -> None:
         self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(on))
@@ -305,6 +324,22 @@ class MainWindow(QWidget):
         # 再加一个勾选框是同一个信息说两遍。
         act_power.triggered.connect(self._toggle_power_from_tray)
 
+        # 并联支路子菜单：收在托盘里也能单独开关某一路，防止误触
+        branch_menu = menu.addMenu("支路开关" if not en else "Branch Switches")
+        for key in power.BRANCHES:
+            label = i18n.t(power.BRANCH_LABELS[key]) if not en else {
+                "clicker": "Clicker branch",
+                "macro": "Macro branch",
+                "scripts": "Scripts branch",
+                "unified": "Unified trigger",
+            }[key]
+            act_br = branch_menu.addAction(label)
+            act_br.setCheckable(True)
+            act_br.setChecked(power.branch_on(key))
+            act_br.triggered.connect(
+                lambda checked=False, k=key: self._on_branch_toggled_from_tray(k, checked))
+        branch_menu.setStyleSheet(menu.styleSheet())
+
         menu.addSeparator()
 
         lang_menu = menu.addMenu("Language" if en else "界面语言")
@@ -461,6 +496,41 @@ class MainWindow(QWidget):
         except Exception:                       # noqa: BLE001
             pass
 
+        # 支路/总开关外部变化（托盘、设置页、热键）统一同步主窗开关、统一触发监听与托盘菜单
+        power.branch_signal().connect(self._on_branch_changed)
+        power.changed_signal().connect(self._on_power_signal_sync)
+
+    def _on_branch_toggled_from_tray(self, part: str, on: bool) -> None:
+        if part == "unified" and on:
+            sp = self.__dict__.get("page_settings")
+            if sp is not None:
+                # 走设置页同一套键位冲突 / 左键风险确认，失败会自动拨回
+                sp._on_unified_enabled(True)
+                self._sync_unified()
+                self._rebuild_tray_menu()
+                return
+        power.set_branch_on(part, on)
+        if part == "unified":
+            self._sync_unified()
+        self._rebuild_tray_menu()
+
+    def _on_branch_changed(self, part: str, _state: bool) -> None:
+        if part == "unified":
+            self._sync_unified()
+        if getattr(self, "tray", None) is not None:
+            self._rebuild_tray_menu()
+
+    def _on_power_signal_sync(self, on: bool) -> None:
+        sw = getattr(self, "power_switch", None)
+        if sw is not None:
+            try:
+                sw.set_on(on, emit=False)
+            except RuntimeError:
+                pass
+        self._sync_power_label(on)
+        if getattr(self, "tray", None) is not None:
+            self._rebuild_tray_menu()
+
     def _sync_unified(self) -> None:
         if not hasattr(self, "_uni_watcher"):
             return
@@ -468,9 +538,11 @@ class MainWindow(QWidget):
         self._uni_watcher.set_enabled(unified.enabled())
         # 总开关键位也重新挂上（设置页改键后走这里同步）
         self._sync_power_hotkey()
-        # 统一触发的键位优先，脚本热键要让位
-        self.page_macro.refresh_macro_hotkeys()
-        self._sync_reserved_hotkeys()
+        # 统一触发的键位优先，脚本热键要让位；只同步已建好的页面，不触发懒加载
+        pm = self.__dict__.get("page_macro")
+        if pm is not None:
+            pm.refresh_macro_hotkeys()
+        self._sync_reserved_hotkeys_safe()
 
     def _sync_power_hotkey(self) -> None:
         """总开关热键改绑后更新常驻监听；始终启用，不受开关状态影响。"""
@@ -501,6 +573,8 @@ class MainWindow(QWidget):
         return bool(clicker or macro)
 
     def _on_unified_press(self) -> None:
+        if not power.can_run("unified"):
+            return
         if unified.is_hold():
             if self._unified_paused():
                 self._unified_resume()
@@ -516,25 +590,43 @@ class MainWindow(QWidget):
             self._unified_stop()
 
     def _unified_start(self) -> None:
+        if not power.can_run("unified"):
+            self._toast_msg(power.branch_blocked_reason("unified"), "error")
+            return
         scope = unified.scope()
+        want_ck = unified.includes("clicker", scope)
+        want_mc = unified.includes("macro", scope)
+        ck_ok = power.can_run("clicker")
+        mc_ok = power.can_run("macro")
         started = False
-        if unified.includes("clicker", scope) and not self.page_clicker.is_running():
+        if want_ck and ck_ok and not self.page_clicker.is_running():
             self.page_clicker.soft_start()
             started = started or self.page_clicker.is_running()
-        if unified.includes("macro", scope) and not self.page_macro.is_playing():
+        if want_mc and mc_ok and not self.page_macro.is_playing():
             self.page_macro.soft_start()
             started = started or self.page_macro.is_playing()
         if started:
             self._set_state("统一触发", True)
         else:
-            self._toast_msg("没启动起来，看看对应页面的提示", "error")
+            skipped = []
+            if want_ck and not ck_ok:
+                skipped.append(i18n.t(power.BRANCH_LABELS["clicker"]))
+            if want_mc and not mc_ok:
+                skipped.append(i18n.t(power.BRANCH_LABELS["macro"]))
+            if skipped:
+                sep = "、 " if not i18n.is_en() else ", "
+                self._toast_msg(i18n.t("支路已关闭，统一触发已跳过：") + sep.join(skipped), "warn")
+            else:
+                self._toast_msg("没启动起来，看看对应页面的提示", "error")
 
     def _unified_resume(self) -> None:
-        """按住模式再按：把暂停的模块接回断点。"""
+        """按住模式再按：把暂停的模块接回断点（跳过支路已关闭的模块）。"""
+        if not power.can_run("unified"):
+            return
         scope = unified.scope()
-        if unified.includes("clicker", scope) and self.page_clicker.is_paused():
+        if unified.includes("clicker", scope) and power.can_run("clicker") and self.page_clicker.is_paused():
             self.page_clicker.soft_start()
-        if unified.includes("macro", scope) and self.page_macro.is_paused():
+        if unified.includes("macro", scope) and power.can_run("macro") and self.page_macro.is_paused():
             self.page_macro.soft_start()
         if self._unified_running():
             self._set_state("统一触发", True)
@@ -604,6 +696,12 @@ class MainWindow(QWidget):
     def _on_power_toggled(self, on: bool) -> None:
         """总开关：关掉立刻停掉正在跑的东西，并让所有开始键失效。"""
         power.set_on(on)
+        sw = getattr(self, "power_switch", None)
+        if sw is not None:
+            try:
+                sw.set_on(on, emit=False)
+            except RuntimeError:
+                pass
         self._sync_power_label(on)
         if not on:
             # 正在跑的必须马上停：关开关的语义就是"现在别动了"
@@ -1562,6 +1660,9 @@ class MainWindow(QWidget):
     def _on_language_changed(self, lang: str) -> None:
         """切语言后分帧重建界面（定格旧画面 → 重建当前页 → 淡出）。"""
         self.rebuild_animated()
+        # 独立工作区窗口不在重建树里，逐个重翻
+        for w in list(self._workspaces.values()):
+            w.retranslate()
         # 托盘菜单是顶层 QMenu，不在重建的控件树里，得单独重建
         self._rebuild_tray_menu()
         self._toast_msg("界面语言已切换为 English" if lang == "en"
@@ -1838,6 +1939,23 @@ class MainWindow(QWidget):
     # ------------------------------------------------------------------
     # 交互
     # ------------------------------------------------------------------
+    def showEvent(self, e):
+        """主窗首次亮相：230ms 淡入登场（托盘唤回不再重复播）。"""
+        super().showEvent(e)
+        if getattr(self, "_hx_shown_once", False):
+            return
+        self._hx_shown_once = True
+        if not motion.enabled():
+            return
+        self.setWindowOpacity(0.0)
+        anim = QPropertyAnimation(self, b"windowOpacity", self)
+        anim.setDuration(230)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._hx_show_anim = anim
+        anim.start()
+
     def _switch_page(self, index: int) -> None:
         self._current_index = index
         self._ensure_page(index)
@@ -1999,8 +2117,9 @@ class MainWindow(QWidget):
         menu.exec(pos)
 
     def _animate_page_in(self) -> None:
-        """切页给 140ms 轻淡入确认；结束后立刻卸下透明位图，文字保持锐利。"""
-        if not self.isVisible() or getattr(self, "_theme_switching", False):
+        """切页给 180ms 轻淡入确认；结束后立刻卸下透明位图，文字保持锐利。"""
+        if (not self.isVisible() or getattr(self, "_theme_switching", False)
+                or not motion.enabled()):
             return
         target = self.stack.currentWidget()
         if target is None:
@@ -2015,11 +2134,11 @@ class MainWindow(QWidget):
         if anim is not None:
             anim.stop()
         eff = QGraphicsOpacityEffect(target)
-        eff.setOpacity(0.28)
+        eff.setOpacity(0.35)
         target.setGraphicsEffect(eff)
         anim = QPropertyAnimation(eff, b"opacity", self)
-        anim.setDuration(140)
-        anim.setStartValue(0.28)
+        anim.setDuration(180)
+        anim.setStartValue(0.35)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.OutCubic)
 
@@ -2060,7 +2179,9 @@ class MainWindow(QWidget):
             binds = _load_saved()["binds"]
             labels = {key: bind.label for key, bind in binds.items()}
         for key, label in self._foot_keys.items():
-            text = labels.get(key, "") or i18n.t("未绑定")
+            # 键位标签（鼠标右键/空格/回车…）是中文词条，显示前必须过 t()，
+            # 否则英文界面会漏出中文键名。
+            text = i18n.t(labels.get(key, "") or "未绑定")
             label.setText(text)
             label.ensurePolished()
             label.setMinimumWidth(max(30, label.sizeHint().width()))

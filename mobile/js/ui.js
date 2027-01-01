@@ -52,16 +52,73 @@
   function closeSheet(handle) {
     if (!handle || handle._closed) return;
     handle._closed = true;
+    handle.el._dragState = null;
+    handle.el.style.transition = '';
+    void handle.el.offsetHeight;
+    handle.backdrop.style.opacity = '';
+    handle.el.classList.remove('open');
     handle.el.classList.add('closing');
+    handle.el.style.pointerEvents = 'none';
+    handle.backdrop.classList.remove('open');
     handle.backdrop.classList.add('closing');
+    handle.backdrop.style.pointerEvents = 'none';
     var idx = sheetStack.indexOf(handle);
     if (idx >= 0) sheetStack.splice(idx, 1);
     if (!sheetStack.length) doc.documentElement.classList.remove('sheet-open');
     setTimeout(function () {
       if (handle.el.parentNode) handle.el.parentNode.removeChild(handle.el);
       if (handle.backdrop.parentNode) handle.backdrop.parentNode.removeChild(handle.backdrop);
-    }, 200);
+    }, 260);
     if (typeof handle.onClose === 'function') { try { handle.onClose(); } catch (e) {} }
+  }
+  function bindSheetDrag(el, backdrop, handle) {
+    // 平板居中弹层不启用底部下拉手势
+    if (global.matchMedia && global.matchMedia('(min-width:720px) and (min-height:560px)').matches) return;
+    var drag = null;
+    function onDown(e) {
+      if (handle._closed || e.target.closest('button, input, textarea, select, a, [data-sheet-close]')) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      drag = { id: e.pointerId, startY: e.clientY, startX: e.clientX, dy: 0, lastY: e.clientY, lastT: performance.now(), vy: 0, active: false };
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    function onMove(e) {
+      if (!drag || e.pointerId !== drag.id || handle._closed) return;
+      var rawDy = e.clientY - drag.startY, dx = e.clientX - drag.startX;
+      if (!drag.active) {
+        if (Math.abs(rawDy) < 6) return;
+        if (Math.abs(dx) > Math.abs(rawDy)) { drag = null; return; }
+        drag.active = true;
+      }
+      var now = performance.now(), dt = Math.max(1, now - drag.lastT);
+      drag.vy = (e.clientY - drag.lastY) / dt; drag.lastY = e.clientY; drag.lastT = now;
+      drag.dy = rawDy > 0 ? rawDy : rawDy * 0.18;
+      el.style.transition = 'none';
+      el.style.transform = 'translateY(' + drag.dy.toFixed(1) + 'px)';
+      backdrop.style.opacity = String(Math.max(0.15, Math.min(1, 1 - Math.max(0, drag.dy) / Math.max(220, el.offsetHeight) * 1.1)));
+    }
+    function onUp(e) {
+      if (!drag || (e.pointerId !== undefined && e.pointerId !== drag.id)) return;
+      var d = drag; drag = null;
+      if (handle._closed) return;
+      try { if (el.hasPointerCapture && el.hasPointerCapture(d.id)) el.releasePointerCapture(d.id); } catch (err) {}
+      if (!d.active) return;
+      var shouldClose = (d.dy > 100 || (d.dy > 28 && d.vy > 0.45));
+      if (shouldClose) {
+        closeSheet(handle);
+      } else {
+        el.style.transition = '';
+        el.style.transform = '';
+        backdrop.style.opacity = '';
+      }
+    }
+    $$('.sheet-grip, .sheet-head', el).forEach(function (h) {
+      h.addEventListener('pointerdown', onDown);
+    });
+    // 指针捕获在 el 上，move/up 也必须监听在 el 上（事件冒泡不向下传给子元素）
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+    el.addEventListener('lostpointercapture', onUp);
   }
   function sheet(opts) {
     opts = opts || {};
@@ -69,7 +126,7 @@
     var backdrop = doc.createElement('div');
     backdrop.className = 'sheet-backdrop';
     var el = doc.createElement('div');
-    el.className = 'sheet' + (opts.size === 'full' ? ' sheet-full' : '') + (opts.size === 'tall' ? ' sheet-tall' : '');
+    el.className = 'sheet' + (opts.modal ? ' sheet-modal' : '') + (opts.size === 'full' ? ' sheet-full' : '') + (opts.size === 'tall' ? ' sheet-tall' : '');
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-label', opts.title || '');
@@ -88,14 +145,17 @@
       var closer = e.target.closest ? e.target.closest('[data-sheet-close]') : null;
       if (closer) { closeSheet(handle); }
     });
+    if (!opts.modal) bindSheetDrag(el, backdrop, handle);
+    void el.offsetHeight;
     // 背景滚动锁定在 html 上；弹层自身在 .sheet-body 内滚动
-    requestAnimationFrame(function () { el.classList.add('open'); backdrop.classList.add('open'); });
+    requestAnimationFrame(function () { if (!handle._closed) { el.classList.add('open'); backdrop.classList.add('open'); } });
     return handle;
   }
   function confirmSheet(opts) {
     opts = opts || {};
     return new Promise(function (resolve) {
       var h = sheet({
+        modal: true,
         title: opts.title || '',
         body: '<p class="sheet-msg">' + esc(opts.message || '') + '</p>' +
           '<div class="sheet-actions">' +
@@ -119,6 +179,7 @@
     opts = opts || {};
     return new Promise(function (resolve) {
       var h = sheet({
+        modal: true,
         title: opts.title || '',
         body: (opts.label ? '<label class="field-label" for="promptInput">' + esc(opts.label) + '</label>' : '') +
           '<input id="promptInput" class="input" type="text" maxlength="' + (opts.maxLength || 40) + '" value="' + esc(opts.value || '') + '" placeholder="' + esc(opts.placeholder || '') + '" autocomplete="off" enterkeyhint="done">' +
@@ -317,10 +378,60 @@
     } catch (e) { return false; }
   }
 
+  /* ---------- 全局点击涟漪：所有按钮 / 胶囊 / 列表行按下时从触点扩散 ---------- */
+  function installInk() {
+    doc.addEventListener('pointerdown', function (e) {
+      try {
+        if (doc.documentElement.classList.contains('no-anim')) return;
+        var t0 = e.target;
+        var el = t0 && t0.closest ? t0.closest('button, .chip, .quick-chip, .script-item') : null;
+        if (!el || el.disabled) return;
+        if (el.getAttribute && el.getAttribute('data-no-ink')) return;
+        var r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) return;
+        var d = Math.max(r.width, r.height) * 2.2;
+        var ink = doc.createElement('span');
+        ink.className = 'ink';
+        ink.style.width = d + 'px';
+        ink.style.height = d + 'px';
+        ink.style.left = (e.clientX - r.left - d / 2) + 'px';
+        ink.style.top = (e.clientY - r.top - d / 2) + 'px';
+        if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+        el.appendChild(ink);
+        setTimeout(function () { if (ink.parentNode) ink.parentNode.removeChild(ink); }, 520);
+      } catch (err) {}
+    }, true);
+  }
+  installInk();
+
+  /* ---------- 状态文本闪现：文本变化时从强调色沉落回正 ---------- */
+  function flashText(el, text) {
+    if (!el) return;
+    var str = String(text);
+    var changed = el.textContent !== str;
+    el.textContent = str;
+    if (!changed || doc.documentElement.classList.contains('no-anim')) return;
+    el.classList.remove('txt-flash');
+    void el.offsetWidth;
+    el.classList.add('txt-flash');
+    setTimeout(function () { el.classList.remove('txt-flash'); }, 380);
+  }
+
+  /* ---------- 通用一次性动画类：状态切换弹跳 / 支路标签弹跳 / 悬浮球弹跳 ---------- */
+  function pop(el, cls, ms) {
+    if (!el || doc.documentElement.classList.contains('no-anim')) return;
+    cls = cls || 'state-pop';
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    setTimeout(function () { el.classList.remove(cls); }, ms || 340);
+  }
+
   global.HXUI = {
     $: $, $$: $$, esc: esc, icon: icon, uid: uid, debounce: debounce, haptic: haptic,
     toast: toast, sheet: sheet, confirmSheet: confirmSheet, promptSheet: promptSheet, closeSheet: closeSheet,
     applyTheme: applyTheme, detectEnv: detectEnv, deviceLabel: deviceLabel, envSummary: envSummary, applyDeviceAttrs: applyDeviceAttrs,
-    formatTimeAgo: formatTimeAgo, maskKey: maskKey, copyText: copyText, download: download
+    formatTimeAgo: formatTimeAgo, maskKey: maskKey, copyText: copyText, download: download,
+    flashText: flashText, pop: pop
   };
 })(typeof window !== 'undefined' ? window : globalThis);

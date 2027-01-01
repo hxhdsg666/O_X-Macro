@@ -259,6 +259,9 @@ public class MainActivity extends Activity {
         public void stopRecord(boolean save) { HuXuhAccessibilityService svc = HuXuhAccessibilityService.get(); if (svc != null) svc.stopRecord(save); }
 
         @JavascriptInterface
+        public void stopRecordSilent(boolean save) { HuXuhAccessibilityService svc = HuXuhAccessibilityService.get(); if (svc != null) svc.stopRecordSilent(save); }
+
+        @JavascriptInterface
         public void setPlaybackScript(String json) { HuXuhAccessibilityService svc = HuXuhAccessibilityService.get(); if (svc != null) svc.setPlaybackScript(json); }
 
         @JavascriptInterface

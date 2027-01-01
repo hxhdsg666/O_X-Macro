@@ -10,6 +10,7 @@
     var r = R(), h = '';
     h += '<div class="page-head"><div class="page-head-main"><h1 class="page-title">' + UI.esc(t('脚本库')) + '</h1><p class="page-sub" id="scSub"></p></div></div>';
     h += '<div class="banner" id="scPickBanner" style="display:none;border:1px solid var(--accent);padding:12px 16px;margin-bottom:16px;font-size:14px">' + UI.esc(t('选择模式 · 点「选择」带回宏录制页')) + ' <button class="link-btn" type="button" data-act="cancelPick" style="margin-left:8px">' + UI.esc(t('取消')) + '</button></div>';
+    h += HX.branchStripHtml('scripts');
     h += '<section class="panel"><div class="toolbar">';
     h += '<div class="toolbar-row"><div class="input-wrap search-wrap" style="flex:1;min-width:0">' + UI.icon('search') + '<input id="scriptSearch" class="input has-icon has-tail" type="search" placeholder="' + UI.esc(t('搜索名称 / 应用')) + '" value="' + UI.esc(r.search || '') + '" data-bind="ui.search" autocomplete="off"><button class="icon-btn tail-btn" id="scClearSearch" type="button" data-act="clearSearch" aria-label="' + UI.esc(t('清空搜索')) + '">' + UI.icon('x') + '</button></div></div>';
     h += '<div class="toolbar-row tool-btns"><div class="seg" id="scSort"><button type="button" data-act="setSort" data-sort="recent">' + UI.esc(t('最近')) + '</button><button type="button" data-act="setSort" data-sort="name">' + UI.esc(t('名称')) + '</button><button type="button" data-act="setSort" data-sort="duration">' + UI.esc(t('时长')) + '</button></div>' +
@@ -61,8 +62,9 @@
       if (pick) html += '<button class="btn btn-primary btn-sm btn-play script-play" type="button" data-act="pickScriptCard" data-id="' + UI.esc(s.id) + '">' + UI.esc(t('选择')) + '</button>';
       else if (batch) html += '<span class="note">' + UI.esc(checked ? t('已选中') : t('点条目勾选')) + '</span>';
       else {
-        html += '<button class="btn btn-sm script-play ' + (playing ? 'btn-danger' : '') + '" type="button" data-act="playScript" data-id="' + UI.esc(s.id) + '">' + UI.icon(playing ? 'stop' : 'play') + '<span>' + UI.esc(playing ? (paused ? t('继续') : t('停止')) : t('回放')) + '</span></button>';
-        html += '<button class="btn btn-sm" type="button" data-act="playScriptOrigin" data-id="' + UI.esc(s.id) + '" title="' + UI.esc(t('回到录制时的页面回放')) + '">' + UI.esc(t('原位回放')) + '</button>';
+        var sCan = HX.canRun('scripts');
+        html += '<button class="btn btn-sm script-play ' + (playing ? 'btn-danger' : '') + '" type="button" data-act="playScript" data-role="play" data-id="' + UI.esc(s.id) + '"' + (!playing && !sCan ? ' disabled' : '') + '>' + UI.icon(playing ? 'stop' : 'play') + '<span>' + UI.esc(playing ? (paused ? t('继续') : t('停止')) : (sCan ? t('回放') : t('支路已关闭'))) + '</span></button>';
+        html += '<button class="btn btn-sm" type="button" data-act="playScriptOrigin" data-role="origin" data-id="' + UI.esc(s.id) + '" title="' + UI.esc(sCan ? t('回到录制时的页面回放') : HX.branchBlockedReason('scripts')) + '"' + (!sCan ? ' disabled' : '') + '>' + UI.esc(t('原位回放')) + '</button>';
         if (playing && !paused) html += '<button class="btn btn-sm" type="button" data-act="pbToggle">' + UI.esc(t('暂停')) + '</button>';
         html += '<button class="icon-btn" type="button" data-act="bindScriptHotkey" data-id="' + UI.esc(s.id) + '" title="' + UI.esc(t('独立热键')) + '">' + UI.icon('key') + '</button>';
         html += '<button class="icon-btn" type="button" data-act="editScript" data-id="' + UI.esc(s.id) + '" title="' + UI.esc(t('编辑')) + '">' + UI.icon('edit') + '</button>';
@@ -78,10 +80,17 @@
     if (r.flashId) { var card = UI.$('.script-item[data-script-id="' + r.flashId + '"]', grid); r.flashId = null; if (card) { try { card.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} } }
   }
   function sync() {
-    var pb = R().pb;
+    var pb = R().pb, sCan = HX.canRun('scripts');
+    HX.syncBranchStrip('scripts');
     UI.$$('.script-item').forEach(function (item) {
-      var id = item.getAttribute('data-script-id'), playing = pb.active && pb.script && pb.script.id === id;
+      var id = item.getAttribute('data-script-id'), playing = !!(pb.active && pb.script && pb.script.id === id);
       item.classList.toggle('playing', !!playing);
+      var bp = item.querySelector('[data-role="play"]');
+      if (bp) {
+        bp.disabled = !playing && !sCan;
+        if (!playing) { bp.className = 'btn btn-sm script-play'; bp.innerHTML = UI.icon('play') + '<span>' + UI.esc(sCan ? t('回放') : t('支路已关闭')) + '</span>'; }
+      }
+      var bo = item.querySelector('[data-role="origin"]'); if (bo) bo.disabled = !sCan;
     });
   }
   function exportList(list) {
@@ -119,7 +128,7 @@
   actions.playScriptOrigin = function (el) {
     var id = el.getAttribute('data-id'), s = HX.findScript(id); if (!s) return;
     if (R().pb.active) { UI.toast(t('先停止当前回放，再去原位回放'), 'err'); return; }
-    HX.playOnOrigin(s); renderList();
+    HX.playOnOrigin(s, { branch: 'scripts' }); renderList();
   };
   actions.pickScriptCard = function (el) {
     var s = HX.findScript(el.getAttribute('data-id')); if (!s) return;

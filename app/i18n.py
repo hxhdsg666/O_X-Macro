@@ -108,8 +108,8 @@ TEXT = {
     # 连点器
     "点击引擎": "Click Engine", "已就绪": "Ready", "未运行": "Idle",
     "点击间隔": "Click Interval", "快捷间隔": "Quick Intervals",
-    "点击位置": "Click Position", "跟随鼠标": "Follow Cursor",
-    "固定坐标": "Fixed Position", "节奏曲线": "Rhythm Curve",
+    "点击位置": "Click Position", "跟随鼠标": "Follow",
+    "固定坐标": "Fixed", "节奏曲线": "Rhythm Curve",
     "稳定": "Steady", "越点越快": "Accelerate", "呼吸节奏": "Wave",
     "抖动幅度": "Jitter", "点击次数": "Click Count",
     "0次即为无限循环": "0 means unlimited", "启动延迟": "Start Delay",
@@ -408,6 +408,11 @@ TEXT = {
     '鼠标侧键 2': 'Mouse Side 2',
     '鼠标右键': 'Right Click',
     '鼠标左键': 'Left Click',
+    '左 Alt': 'L Alt', '右 Alt': 'R Alt',
+    '左 Ctrl': 'L Ctrl', '右 Ctrl': 'R Ctrl',
+    '左 Shift': 'L Shift', '右 Shift': 'R Shift',
+    '左 Win': 'L Win', '右 Win': 'R Win',
+    '置顶': 'Pin', '取消置顶': 'Unpin',
     '鼠标速度': 'Mouse Speed',
     '＋  新建会话': 'New Session',
     '＋ 加入壁纸库': 'Add to Library',
@@ -722,6 +727,33 @@ PHRASES = {
         "Pick a point on screen and save it as a preset",
     "连点器会把左键当作输出反复按下，和你的正常点击混在一起；一旦点得太快，可能连「停止」都点不到。":
         "The clicker will press the left button repeatedly and mix with your normal clicks; if it clicks too fast you may not even be able to hit Stop.",
+
+    # ---- 点位方案 ----
+    "点位方案": "Point Schemes",
+    "方案": "Scheme",
+    "保存点位方案": "Save Point Scheme",
+    "＋ 存为方案": "＋ Save Scheme",
+    "更新方案": "Update Scheme",
+    "已套用方案": "Applied scheme",
+    "已保存方案": "Scheme saved",
+    "已更新方案": "Scheme updated",
+    "保存整套点位与循环设置，随时一键套用":
+        "Save whole point sets with their cycle settings; apply one back anytime",
+    "还没有方案：调好点位后点「＋ 存为方案」保存一套，随时套用":
+        "No schemes yet: set up your points, then tap 「＋ Save Scheme」 to save a set you can reuse anytime",
+    "保存当前点位与循环设置为一个新的方案":
+        "Save the current points and cycle settings as a new scheme",
+    "把当前点位与循环设置写回套用的方案":
+        "Write the current points and cycle settings back to the applied scheme",
+    "套用这套方案（点位、顺序与循环次数一起恢复）":
+        "Apply this scheme (restores points, order and cycle count)",
+    "取消套用这个方案，点位保持不变": "Unapply this scheme; points stay unchanged",
+    "删除这个方案": "Delete this scheme",
+    "先套用一个方案，再点「更新方案」把当前点位写回去":
+        "Apply a scheme first, then tap 「Update Scheme」 to write the current points back",
+    "当前没有点位，无法更新方案": "No points to write back",
+    "还没有点位，先「＋ 屏幕取点」添加再保存方案":
+        "No points yet — pick points on screen first, then save a scheme",
 
     # ---- 聊天 / AI ----
     "已注入上下文 · {*} 项": "Context injected · {0} items",
@@ -1258,6 +1290,53 @@ TEXT.update({
     "个点位": "points",
     "顺序": "seq",
     "同时": "parallel",
+    "循环次数": "Cycle Count",
+    "0 = 无限循环；1 = 所有点完整走一遍": "0 = infinite; 1 = one full pass over all points",
+    "多点位专用循环次数：0 为无限循环；先后顺序下 1 轮 = 所有点按顺序各点一次": "Multi-point cycle count: 0 = infinite; in Sequential, 1 cycle taps every point once in order",
+    "先后顺序：每拍点 1 个位置，按 1→2→… 循环；循环次数 1 = 所有点各点一次，0 = 无限（可用 ↑↓ 调序）": "Sequential: taps 1→2→… each beat. Cycles 1 = every point tapped once, 0 = infinite (↑↓ to reorder)",
+    "同时点：每拍一次点完全部点位；循环次数 1 = 点一轮，0 = 无限": "Simultaneous: taps all points each beat. Cycles 1 = one round, 0 = infinite",
+    "多点位模式请用下方「循环次数」（0 = 无限）": "In Multi-point mode, use Cycle Count below (0 = infinite)",
+    "多点位请用「循环次数」（0 = 无限）": "Use Cycle Count for Multi-point (0 = infinite)",
+})
+
+# 并联支路开关 + 界面动效词条
+TEXT.update({
+    "连点支路": "Clicker Branch",
+    "宏支路": "Macro Branch",
+    "脚本支路": "Scripts Branch",
+    "统一触发": "Unified Trigger",
+    "统一触发支路": "Unified Branch",
+    "总闸断": "Master OFF",
+    "总开关已关": "Power OFF",
+    "支路已关闭": "Branch OFF",
+    "总开关：关闭后录制 / 回放 / 连点 / 统一触发的开始键全部失效，停止键仍然可用":
+        "Master Power: when off, all record / play / clicker / unified start keys are disabled; Stop keys still work",
+    "连点支路：关闭后即使总开关开着，连点热键与开始也不会触发":
+        "Clicker branch: when off, clicker hotkey and Start stay idle even if Master Power is on",
+    "宏支路：关闭后录制键、回放键与宏页开始不响应，防止键位误触":
+        "Macro branch: when off, record/play hotkeys and Macro page buttons ignore start to prevent accidental triggers",
+    "脚本支路（并联于总开关）": "Scripts Branch (parallel to Master Power)",
+    "控制脚本库回放与每条脚本的独立热键；关闭后热键不误触":
+        "Controls Script Library playback and per-script hotkeys; hotkeys are ignored when off",
+    "脚本支路：关闭后脚本库回放与脚本独立热键暂停，录制/回放主热键不受影响":
+        "Scripts branch: Script Library playback and per-script hotkeys pause when off; main record/play keys still work",
+    "支路开关（并联）": "Branch Switches (Parallel)",
+    "总开关管全部，支路各管一路": "Master Power controls all; each branch controls one circuit",
+    "连点触发键与连点页开始连点": "Clicker trigger key and Clicker page Start",
+    "录制键、回放键与宏页录制/回放": "Record / Play keys and Macro page Record / Play",
+    "脚本库回放与每条脚本的独立热键": "Script Library playback and per-script hotkeys",
+    "统一触发开始键（同步下方启用统一触发）":
+        "Unified trigger key (syncs with Enable Unified Trigger below)",
+    "关闭后该支路立即停下，热键不再触发；总开关与停止键不受影响":
+        "Turning off stops this branch immediately and ignores its hotkeys; Master Power and Stop keys are unaffected",
+    "总开关当前已开启：只有对应支路也打开，该功能的热键和开始按钮才会执行。":
+        "Master Power is ON: a feature runs only when both Master Power and its own branch switch are on.",
+    "总开关当前已关闭：所有支路都不会启动；打开总开关后按各支路开关决定谁能运行。":
+        "Master Power is OFF: no branch can start. Turn Master Power on to let individual branch switches decide.",
+    "界面动效": "UI Animations",
+    "弹窗弹出与收回动画、右下角提示滑入滑出、切页淡入与开关过渡":
+        "Dialog open/close motion, corner notice slide/fade, page fade-in and switch transitions",
+    "支路已关闭，统一触发已跳过：": "Branch off, skipped by Unified Trigger: ",
 })
 PHRASES.update({
     "第 {*} 点": "Point {0}",

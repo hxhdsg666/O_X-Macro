@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .. import __release_name__, __version__, config, i18n, sysdlg, theme
+from .. import __release_name__, __version__, config, i18n, motion, sysdlg, theme
 from ..core import autostart, backup, estop, feedback, hotkeys, power, unified
 from ..widgets import Card, LineTabs, NumberBox, Segmented, SliderRow, Switch, hline, icon_badge
 from ._common import (BindField, form_row, form_row_wide, left_output_guard,
@@ -295,6 +295,7 @@ class SettingsPage(QWidget):
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(14)
+        left.addWidget(self._build_branch_card())
         left.addWidget(self._build_unified_card())
         left.addWidget(self._build_feedback_card())
         left.addStretch(1)
@@ -347,6 +348,14 @@ class SettingsPage(QWidget):
         self.estop_note.setStyleSheet(f"font-size:11px; color:{theme.TEXT3};")
         rb.addWidget(self.estop_note)
         self._sync_estop_note()
+        rb.addWidget(hline())
+
+        self.sw_ui_motion = Switch(bool(config.get("ui_motion", True)))
+        self.sw_ui_motion.toggled.connect(self._on_ui_motion_toggled)
+        rb.addWidget(_form_row(
+            "界面动效",
+            "弹窗弹出与收回动画、右下角提示滑入滑出、切页淡入与开关过渡",
+            self.sw_ui_motion))
         rb.addWidget(hline())
 
         self.sw_on_top = Switch(bool(config.get("on_top", False)))
@@ -509,6 +518,94 @@ class SettingsPage(QWidget):
             win._translate_tree(page)
 
     # ------------------------------------------------------------------
+    # 并联支路开关总览 / 界面动效
+    # ------------------------------------------------------------------
+    def _build_branch_card(self) -> QWidget:
+        card = Card("支路开关（并联）", "总开关管全部，支路各管一路")
+        self.branch_card = card
+        body = card.body()
+        body.setSpacing(0)
+
+        self.branch_master_hint = QLabel()
+        self.branch_master_hint.setWordWrap(True)
+        self.branch_master_hint.setStyleSheet(
+            f"font-size:11px; color:{theme.TEXT3}; padding-bottom:4px;")
+        wrap = QWidget()
+        wv = QVBoxLayout(wrap)
+        wv.setContentsMargins(0, 0, 0, 4)
+        wv.addWidget(self.branch_master_hint)
+        body.addWidget(wrap)
+        body.addWidget(hline())
+
+        specs = (
+            ("clicker", "连点支路", "连点触发键与连点页开始连点"),
+            ("macro", "宏支路", "录制键、回放键与宏页录制/回放"),
+            ("scripts", "脚本支路", "脚本库回放与每条脚本的独立热键"),
+            ("unified", "统一触发支路", "统一触发开始键（同步下方启用统一触发）"),
+        )
+        self.sw_branches = {}
+        for i, (key, title, hint) in enumerate(specs):
+            row, sw = switch_row(title, hint, power.branch_on(key))
+            sw.setToolTip(i18n.t("关闭后该支路立即停下，热键不再触发；总开关与停止键不受影响"))
+            sw.toggled.connect(lambda on, k=key: self._on_branch_toggled(k, on))
+            self.sw_branches[key] = sw
+            body.addWidget(ruled(row) if i < len(specs) - 1 else row)
+
+        power.branch_signal().connect(self._on_branch_signal)
+        power.changed_signal().connect(lambda _on: self._sync_branch_switches())
+        self._sync_branch_switches()
+        return card
+
+    def _on_ui_motion_toggled(self, on: bool) -> None:
+        config.put("ui_motion", bool(on))
+
+    def _on_branch_signal(self, part: str, _on: bool) -> None:
+        if part == "unified":
+            # 外部（托盘 / 支路总览卡）改了统一触发：同步「启用统一触发」开关
+            self._uni_revert_switch(unified.enabled())
+            self._sync_unified_note()
+        self._sync_branch_switches()
+
+    def _on_branch_toggled(self, part: str, on: bool) -> None:
+        if part == "unified":
+            # 复用统一触发的键位冲突与左键风险确认；内部会 notify_branch_changed
+            self._on_unified_enabled(bool(on))
+            self._sync_branch_switches()
+            return
+        power.set_branch_on(part, bool(on))
+        self._sync_branch_switches()
+
+    def _sync_branch_switches(self) -> None:
+        if not hasattr(self, "sw_branches"):
+            return
+        for key, sw in self.sw_branches.items():
+            target = power.branch_on(key)
+            if sw.isChecked() != target:
+                sw.blockSignals(True)
+                try:
+                    sw.setChecked(target, animate=motion.enabled())
+                finally:
+                    sw.blockSignals(False)
+        if hasattr(self, "sw_unified"):
+            target_u = unified.enabled()
+            if self.sw_unified.isChecked() != target_u:
+                self.sw_unified.blockSignals(True)
+                try:
+                    self.sw_unified.setChecked(target_u, animate=motion.enabled())
+                finally:
+                    self.sw_unified.blockSignals(False)
+        if hasattr(self, "branch_master_hint"):
+            if power.on():
+                txt = i18n.t("总开关当前已开启：只有对应支路也打开，该功能的热键和开始按钮才会执行。")
+                color = theme.TEXT3
+            else:
+                txt = i18n.t("总开关当前已关闭：所有支路都不会启动；打开总开关后按各支路开关决定谁能运行。")
+                color = theme.WARN
+            self.branch_master_hint.setText(txt)
+            self.branch_master_hint.setStyleSheet(
+                f"font-size:11px; color:{color}; padding-bottom:4px;")
+
+    # ------------------------------------------------------------------
     # 统一触发
     # ------------------------------------------------------------------
     def _build_unified_card(self) -> QWidget:
@@ -587,6 +684,13 @@ class SettingsPage(QWidget):
         self._uni_syncing = True
         try:
             self.sw_unified.setChecked(on, animate=False)
+            if hasattr(self, "sw_branches") and "unified" in self.sw_branches:
+                sw = self.sw_branches["unified"]
+                sw.blockSignals(True)
+                try:
+                    sw.setChecked(bool(on), animate=False)
+                finally:
+                    sw.blockSignals(False)
         finally:
             self._uni_syncing = False
 
@@ -627,7 +731,9 @@ class SettingsPage(QWidget):
                 self._sync_unified_note("已取消：输出键含左键，先改掉再开启")
                 return
         unified.put("enabled", bool(on))
+        self._uni_revert_switch(bool(on))
         self._sync_unified_note()
+        power.notify_branch_changed("unified")
         self.unified_changed.emit()
 
     def _on_scope_changed(self, index: int) -> None:

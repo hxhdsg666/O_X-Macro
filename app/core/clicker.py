@@ -34,13 +34,14 @@ class ClickConfig:
     interval_ms: float = 50.0
     output: KeyBind = DEFAULT_OUTPUT
     hold_ms: int = 0
-    repeat: int = 0                 # 0 = 无限
+    repeat: int = 0                 # 0 = 无限（单点/跟随鼠标/固定坐标模式的点击总次数）
     delay_ms: int = 0
     jitter: int = 0                 # 百分比
     rhythm: str = "steady"          # steady | ramp | wave
     fixed_pos: tuple[int, int] | None = None
     points: tuple[tuple[int, int], ...] = ()   # 多点位坐标（物理屏幕像素）；为空时沿用单点/跟随鼠标
     multi_mode: str = "sequence"            # sequence = 先后顺序轮流点 | parallel = 同时点
+    multi_cycles: int = 0                   # 多点位专用循环轮数：0 = 无限；顺序 1 轮 = 1→…→N 各点一次，同时 1 轮 = 同拍全点一次
     multi_resume: bool = False               # 顺序模式下接着上次位置点
     start_point_idx: int = 0                 # multi_resume 时本次起始点位下标
 
@@ -75,59 +76,6 @@ def click_plan(cfg, cursor: int = 0, pts=None):
     idx = int(cursor or 0) % len(pts)
     return [pts[idx]], (idx + 1) % len(pts), 1
 
-
-# Windows 鼠标按键事件常量（MSDN MOUSEEVENTF_*）
-_MOUSE_EV = {
-    "left": (0x0002, 0x0004, 0),
-    "right": (0x0008, 0x0010, 0),
-    "middle": (0x0020, 0x0040, 0),
-    "x1": (0x0080, 0x0100, 1),
-    "x2": (0x0080, 0x0100, 2),
-}
-
-
-def batch_mouse_click(pts, button: str = "left") -> bool:
-    """同时点批量投递：把全部点位的 移动+按下 / 移动+抬起 放进一次 SendInput。
-
-    单个 Windows 硬件光标无法真正同时停在 N 个像素点，但一次原子批次里连续投递
-    所有点位的按下抬起只需零点几毫秒（比逐个 SetCursorPos + pynput 快一个量级），
-    且不会在点位之间插入别的鼠标移动事件。失败返回 False 让调用方走逐点兜底。
-    """
-    if os.name != "nt" or not pts:
-        return False
-    ev = _MOUSE_EV.get(str(button or "left"))
-    if ev is None:
-        return False
-    try:
-        from .winput import _INPUT
-        u32 = ctypes.windll.user32
-        vx, vy = int(u32.GetSystemMetrics(76)), int(u32.GetSystemMetrics(77))
-        vw, vh = max(1, int(u32.GetSystemMetrics(78))), max(1, int(u32.GetSystemMetrics(79)))
-        down_flag, up_flag, mdata = ev
-        flags_base = 0x0001 | 0x8000 | 0x4000  # MOVE | ABSOLUTE | VIRTUALDESK
-        arr = (_INPUT * (2 * len(pts)))()
-        for i, (x, y) in enumerate(pts):
-            nx = int(round((int(x) - vx) * 65535.0 / max(1, vw - 1)))
-            ny = int(round((int(y) - vy) * 65535.0 / max(1, vh - 1)))
-            nx = max(0, min(65535, nx))
-            ny = max(0, min(65535, ny))
-            a = arr[2 * i].u.mi
-            a.dx, a.dy = nx, ny
-            a.mouseData = mdata
-            a.dwFlags = flags_base | down_flag
-            arr[2 * i].type = 0
-            b = arr[2 * i + 1].u.mi
-            b.dx, b.dy = nx, ny
-            b.mouseData = mdata
-            b.dwFlags = flags_base | up_flag
-            arr[2 * i + 1].type = 0
-        fresh = ctypes.windll.user32.SendInput
-        if getattr(fresh, "argtypes", None):
-            fresh.argtypes = None
-        sent = fresh(len(arr), ctypes.cast(arr, ctypes.POINTER(_INPUT)), ctypes.sizeof(_INPUT))
-        return int(sent) == len(arr)
-    except Exception:
-        return False
 
 class ClickerEngine(QObject):
     started = Signal()
@@ -209,10 +157,16 @@ class ClickerEngine(QObject):
             self.last_hits = []
             t0 = time.perf_counter()
             n = 0
+            cycles_done = 0
+            round_steps = 0
+            is_parallel = bool(pts) and cfg.multi_mode == "parallel"
+            n_pts = len(pts)
             last_emit = -1.0
             cursor = start_cur
             while not stop.is_set():
                 if cfg.repeat and n >= cfg.repeat:
+                    break
+                if pts and cfg.multi_cycles and cycles_done >= cfg.multi_cycles:
                     break
 
                 started_at = time.perf_counter()
@@ -221,15 +175,26 @@ class ClickerEngine(QObject):
                     self._fire_targets(cfg, stop, targets)
                     self.last_point_idx = cursor
                     n += cnt
+                    if is_parallel:
+                        cycles_done += 1
+                    else:
+                        round_steps += 1
+                        if round_steps >= n_pts:
+                            round_steps = 0
+                            cycles_done += 1
                 else:
                     self._fire(cfg, stop)
                     self.last_hits = [cfg.fixed_pos] if cfg.fixed_pos is not None else []
                     n += 1
                 elapsed = time.perf_counter() - t0
 
-                if elapsed - last_emit >= 0.08 or (cfg.repeat and n >= cfg.repeat):
+                done_cap = bool((cfg.repeat and n >= cfg.repeat)
+                                or (pts and cfg.multi_cycles and cycles_done >= cfg.multi_cycles))
+                if elapsed - last_emit >= 0.08 or done_cap:
                     last_emit = elapsed
                     self.tick.emit(n, elapsed)
+                if done_cap:
+                    break
 
                 iv = self._interval(cfg, elapsed) - (time.perf_counter() - started_at)
                 if stop.wait(max(0.001, iv)):
@@ -249,19 +214,45 @@ class ClickerEngine(QObject):
         if len(targets) <= 1:
             self._fire_pos(cfg, stop, targets[0] if targets else None)
             return
-        # 同时点（鼠标瞬按）：Windows 上优先一次 SendInput 批量发出全部点位
-        if (cfg.output.is_mouse and self._native_mouse and max(0, cfg.hold_ms) <= 0
-                and os.name == "nt"):
-            if batch_mouse_click(targets, cfg.output.value):
-                try:
-                    self._mouse.position = targets[-1]
-                except Exception:
-                    pass
-                return
+        # 同时点（鼠标）：同一拍内逐点极速瞬移 + 落位 + 按压，保证每一点真正收到点击
+        if cfg.output.is_mouse and self._native_mouse and self._fire_parallel_mouse(cfg, stop, targets):
+            return
         for t in targets:
             if stop.is_set():
                 break
             self._fire_pos(cfg, stop, t)
+
+    def _fire_parallel_mouse(self, cfg: ClickConfig, stop: threading.Event, targets: list) -> bool:
+        """同时点的可靠投递：每个点 瞬移到坐标 → 1ms 落位 → 按压(至少 5ms) → 松开。
+
+        单个硬件光标无法真正同时停在 N 个像素上。旧实现把 N 组移动+瞬按塞进一次
+        SendInput（或 0ms 按住连续瞬移），目标窗口的消息循环还没醒来光标已跳到末尾，
+        按 lParam 派发的点会被挤在一起，按 GetCursorPos 读实时坐标的程序更会全部点到
+        最后一点。这里给每点约 1ms 落位 + >=5ms 按压（用户设更长 hold_ms 则尊重用户值），
+        单拍 N 个点总计约 6N 毫秒（5 个点约 30ms），两种读取方式都能准确命中。
+        所有等待均走 stop.wait，急停立即打断并保证松开按键。
+        """
+        btn = cfg.output.to_mouse()
+        if btn is None:
+            return False
+        hold = max(5.0, float(cfg.hold_ms or 0)) / 1000.0
+        try:
+            for t in targets:
+                if stop.is_set():
+                    break
+                pos = (int(t[0]), int(t[1]))
+                self._mouse.position = pos
+                if stop.wait(0.001):
+                    break
+                self._mouse.press(btn)
+                try:
+                    if stop.wait(hold):
+                        break
+                finally:
+                    self._mouse.release(btn)
+            return True
+        except Exception:
+            return False
 
     def _fire_pos(self, cfg: ClickConfig, stop: threading.Event, pos) -> None:
         if pos is not None:

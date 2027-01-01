@@ -608,10 +608,15 @@ QPushButton#SegBtn {
 }
 QPushButton#SegBtn:hover { color: @TEXT@; }
 QPushButton#SegBtn:checked {
-    background: @CARD@;
+    background: transparent;
     color: @ACCENT@;
-    border: 1px solid @ACCENT@;
+    border: 1px solid transparent;
     font-weight: 700;
+}
+QFrame#SegSlider {
+    background: @CARD@;
+    border: 1px solid @ACCENT@;
+    border-radius: 6px;
 }
 
 QPushButton#Chip {

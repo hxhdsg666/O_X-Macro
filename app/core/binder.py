@@ -28,6 +28,7 @@ class BindCapture(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setProperty("_hx_no_anim", True)   # 键位捕获遮罩不位移、不变透明，保证抓取坐标准确
         self.setModal(True)
         self._title = i18n.t(title or "绑定键位")
         self._hint = i18n.t(hint or "按下一个键或鼠标键")

@@ -30,6 +30,7 @@ from ..core.keys import KeyBind
 from ..core.recorder import Player
 from ..core.winput import resolve_target
 from ..dialogs import ConfirmDialog, Toast
+from ..power_switch import BranchSwitchBar
 from ..widgets import Card, ChipRow, hline
 from ._common import action_button
 
@@ -614,6 +615,31 @@ class ScriptsPage(QWidget):
                                  self.btn_import, self.btn_export, self.btn_folder)
         self._toolbar_narrow = None
         self._reflow_toolbar(False)
+
+        # 支路开关横条：脚本库回放与每条脚本的独立热键共用脚本支路
+        branch_row = QWidget()
+        brh = QHBoxLayout(branch_row)
+        brh.setContentsMargins(0, 0, 0, 4)
+        brh.setSpacing(12)
+        br_txt = QVBoxLayout()
+        br_txt.setContentsMargins(0, 0, 0, 0)
+        br_txt.setSpacing(2)
+        br_title = QLabel(i18n.t("脚本支路（并联于总开关）"))
+        br_title.setStyleSheet(f"color:{theme.TEXT}; font-size:12px; font-weight:600;")
+        br_hint = QLabel(i18n.t("控制脚本库回放与每条脚本的独立热键；关闭后热键不误触"))
+        br_hint.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px;")
+        br_hint.setWordWrap(True)
+        br_txt.addWidget(br_title)
+        br_txt.addWidget(br_hint)
+        brh.addLayout(br_txt, 1)
+        self.branch_bar = BranchSwitchBar(
+            "scripts", "脚本支路",
+            "脚本支路：关闭后脚本库回放与脚本独立热键暂停，录制/回放主热键不受影响")
+        self.branch_bar.setMinimumWidth(196)
+        self.branch_bar.toggled.connect(lambda on: power.set_branch_on("scripts", on))
+        brh.addWidget(self.branch_bar, 0)
+        body.addWidget(branch_row)
+        body.addWidget(hline())
         body.addWidget(bar)
 
         # ---------------- 选择模式提示 ----------------
@@ -704,6 +730,38 @@ class ScriptsPage(QWidget):
 
         root.addWidget(card, 1)
         self.reload()
+        power.branch_signal().connect(self._on_branch_changed)
+        power.changed_signal().connect(self._on_power_changed)
+        self._sync_branch_ui()
+
+    def _on_power_changed(self, on: bool) -> None:
+        if not on and self._playing_mid is not None:
+            self.stop_playback()
+        self._sync_branch_ui()
+
+    def _on_branch_changed(self, part: str, on: bool) -> None:
+        if part != "scripts":
+            return
+        if not on:
+            # 关闭脚本支路：停掉脚本库正在跑/暂停的回放，不影响连点或宏页录制
+            if self._playing_mid is not None:
+                self.stop_playback()
+        self._sync_branch_ui()
+
+    def _sync_branch_ui(self) -> None:
+        ok = power.branch_on("scripts")
+        if hasattr(self, "branch_bar"):
+            self.branch_bar.set_on(ok, emit=False)
+            self.branch_bar.set_master_on(power.on())
+        self._sync_playing()
+        if hasattr(self, "card"):
+            self._sync_card_sub()
+
+    def _sync_card_sub(self) -> None:
+        if not power.can_run("scripts") and not self._pick:
+            self.card.set_sub(i18n.t(power.branch_blocked_reason("scripts")))
+        else:
+            self.card.set_sub(getattr(self, "_card_sub_normal", i18n.t("本地保存")))
 
     def _reflow_toolbar(self, narrow: bool) -> None:
         """宽屏一行排开，窄屏把搜索独占一行、其余操作落到第二行。"""
@@ -763,7 +821,9 @@ class ScriptsPage(QWidget):
     def begin_pick(self) -> None:
         self._pick = True
         self.banner.show()
-        self.card.set_sub(i18n.t("选择模式 · 点「选择」带回宏页面"))
+        self._card_sub_normal = i18n.t("选择模式 · 点「选择」带回宏页面")
+        self.card.set_sub(self._card_sub_normal)
+        self._sync_playing()
         self.reload()
         if self._selected_mid is None and self._rows:
             self._select(next(iter(self._rows)))
@@ -910,15 +970,19 @@ class ScriptsPage(QWidget):
             row.set_pick_mode(self._pick)
             row.check.setChecked(mid in self._checked)
         self._sync_batch_controls()
-
         self._sync_playing()
         total = len(macros.list_macros())
         if self._pick:
-            self.card.set_sub(i18n.t(f"选择模式 · 共 {total} 条 · 点「选择」带回"))
+            sub_text = i18n.t(f"选择模式 · 共 {total} 条 · 点「选择」带回")
         elif self._query:
-            self.card.set_sub(i18n.t(f"找到 {len(items)} / {total} 条"))
+            sub_text = i18n.t(f"找到 {len(items)} / {total} 条")
         else:
-            self.card.set_sub(i18n.t(f"共 {total} 条 · 本地保存"))
+            sub_text = i18n.t(f"共 {total} 条 · 本地保存")
+        self._card_sub_normal = sub_text
+        if power.can_run("scripts") or self._pick:
+            self.card.set_sub(sub_text)
+        else:
+            self._sync_card_sub()
 
     # ------------------------------------------------------------------
     # 批量操作：勾选与原来的单选 / 回放各走各的，互不覆盖
@@ -1092,8 +1156,8 @@ class ScriptsPage(QWidget):
         self.play_macro(macro)
 
     def play_macro(self, macro: macros.Macro) -> None:
-        if not power.on():
-            self._toast(power.blocked_reason(), "error")
+        if not power.can_run("scripts"):
+            self._toast(power.branch_blocked_reason("scripts"), "error")
             return
         if not macro.events:
             self._toast("这条录制没有事件", "error")
@@ -1223,8 +1287,8 @@ class ScriptsPage(QWidget):
         self._active_spec = target_exec.resolve_play_spec(
             macro.target, prefer_macro_target=False)
         self._sync_playing()
-        if not power.on():
-            self._toast(power.blocked_reason(), "error")
+        if not power.can_run("scripts"):
+            self._toast(power.branch_blocked_reason("scripts"), "error")
             self._launching_mid = None
             self._playing_mid = None
             self._sync_playing()
@@ -1269,6 +1333,7 @@ class ScriptsPage(QWidget):
         self._sync_playing()
 
     def _sync_playing(self) -> None:
+        branch_ok = power.branch_on("scripts")
         for mid, row in self._rows.items():
             active = mid == self._playing_mid
             if active and self._paused:
@@ -1278,6 +1343,13 @@ class ScriptsPage(QWidget):
                 row.set_playing(True)
             else:
                 row.set_playing(False)
+            # 支路关闭时禁用各行的「播放」；正在播的这一行仍允许点「暂停」，
+            # 停止按钮 btn_stop 始终可用（停止永远放行）。选择模式下按钮是「选择」，不禁用。
+            can_click = branch_ok or self._pick or (active and not self._paused)
+            row.btn_play.setEnabled(can_click)
+            row.btn_play.setToolTip(
+                "" if (branch_ok or self._pick)
+                else i18n.t(power.branch_blocked_reason("scripts")))
 
     def _on_player_stopped(self) -> None:
         if self._pausing:

@@ -35,7 +35,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
-from app import __app_name__, __version__, config, icons, theme
+from app import __app_name__, __version__, config, icons, motion, theme
 from app.core import instances
 from app.boot import BootScreen
 from app.main_window import MainWindow
@@ -81,6 +81,7 @@ def main() -> int:
     app._inst_server = inst_server  # 保活到进程结束
 
     config.invalidate()
+    motion.install(app)
     theme.resolve_fonts()
     theme.set_theme(config.get('theme', theme.THEMES[0].key))
     theme.set_custom_accent(str(config.get('accent') or ''))

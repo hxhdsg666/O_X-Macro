@@ -49,3 +49,4 @@ packaging/_build*/
 *.keystore
 mobile/android/keystore/
 *.miora
+packaging/_hold_output_*/

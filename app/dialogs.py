@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
+    QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -12,7 +12,92 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from . import i18n, theme
+from . import i18n, motion, theme
+
+
+def _notice_popup_motion(w: QWidget, target: QPoint) -> None:
+    """右下角顶层小窗：从右侧 22px 外滑入 + 淡入；总开关关掉动效时直接落位。"""
+    w._hx_dismissing = False
+    for attr in ("_hx_fade_anim", "_hx_pos_anim"):
+        a = getattr(w, attr, None)
+        if a is not None:
+            a.stop()
+    if not motion.enabled():
+        w.move(target)
+        w.setWindowOpacity(1.0)
+        w.show()
+        w.raise_()
+        return
+    start = target + QPoint(22, 0)
+    w.move(start)
+    w.setWindowOpacity(0.0)
+    w.show()
+    w.raise_()
+    a_op = QPropertyAnimation(w, b"windowOpacity", w)
+    a_op.setDuration(200)
+    a_op.setStartValue(0.0)
+    a_op.setEndValue(1.0)
+    a_op.setEasingCurve(QEasingCurve.OutCubic)
+    a_pos = QPropertyAnimation(w, b"pos", w)
+    a_pos.setDuration(220)
+    a_pos.setStartValue(start)
+    a_pos.setEndValue(target)
+    a_pos.setEasingCurve(QEasingCurve.OutCubic)
+    w._hx_fade_anim = a_op
+    w._hx_pos_anim = a_pos
+    a_op.start()
+    a_pos.start()
+
+
+def _notice_dismiss_motion(w: QWidget) -> None:
+    """右下角顶层小窗：140ms 淡出 + 右移收起，结束后恢复 opacity 供下次复用。"""
+    if getattr(w, "_hx_dismissing", False) or not w.isVisible():
+        return
+    w._timer.stop()
+    if not motion.enabled():
+        w.hide()
+        w.setWindowOpacity(1.0)
+        return
+    w._hx_dismissing = True
+    for attr in ("_hx_fade_anim", "_hx_pos_anim"):
+        a = getattr(w, attr, None)
+        if a is not None:
+            a.stop()
+    a_op = QPropertyAnimation(w, b"windowOpacity", w)
+    a_op.setDuration(145)
+    a_op.setStartValue(max(0.05, w.windowOpacity()))
+    a_op.setEndValue(0.0)
+    a_op.setEasingCurve(QEasingCurve.InCubic)
+    a_pos = QPropertyAnimation(w, b"pos", w)
+    a_pos.setDuration(145)
+    a_pos.setStartValue(QPoint(w.pos()))
+    a_pos.setEndValue(w.pos() + QPoint(16, 0))
+    a_pos.setEasingCurve(QEasingCurve.InCubic)
+
+    def _fin():
+        try:
+            w._hx_dismissing = False
+            w.hide()
+            w.setWindowOpacity(1.0)
+        except RuntimeError:
+            pass
+
+    a_op.finished.connect(_fin)
+    w._hx_fade_anim = a_op
+    w._hx_pos_anim = a_pos
+    a_op.start()
+    a_pos.start()
+
+
+def _notice_hide_cleanup(w: QWidget, e) -> None:
+    w._timer.stop()
+    for attr in ("_hx_fade_anim", "_hx_pos_anim"):
+        a = getattr(w, attr, None)
+        if a is not None:
+            a.stop()
+    w._hx_dismissing = False
+    w.setWindowOpacity(1.0)
+    QWidget.hideEvent(w, e)
 from .core.picker import ScreenPicker
 from .core.winput import WindowInfo, enumerate_windows, window_at_point
 
@@ -245,6 +330,9 @@ class WindowPicker(QDialog):
             self.result_info = self._chosen.info()
         self.accept()
 
+    def done(self, r: int) -> None:
+        motion.dialog_done(self, r)
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -296,6 +384,9 @@ class ConfirmDialog(QDialog):
         row.addWidget(cancel)
         row.addWidget(ok)
         v.addLayout(row)
+
+    def done(self, r: int) -> None:
+        motion.dialog_done(self, r)
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -409,6 +500,9 @@ class RiskDialog(QDialog):
         row.addWidget(ok)
         v.addLayout(row)
 
+    def done(self, r: int) -> None:
+        motion.dialog_done(self, r)
+
     @staticmethod
     def _badge() -> QWidget:
         lab = QLabel("!")
@@ -448,6 +542,10 @@ class Toast(QWidget):
         # 只连一次：淡出结束才隐藏。以前在 _fade_out 里反复 connect(self.hide)，
         # 第二次 show_message 的淡入动画一结束就会把提示条隐藏掉。
         self._anim.finished.connect(self._on_anim_finished)
+        self._pos_anim = QPropertyAnimation(self, b"pos", self)
+        self._pos_anim.setDuration(200)
+        self._pos_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._target_pos = QPoint(0, 0)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._fade_out)
@@ -464,6 +562,14 @@ class Toast(QWidget):
         self._anim.setEndValue(1.0)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.start()
+        self._pos_anim.stop()
+        if motion.enabled():
+            self._pos_anim.setDuration(210)
+            self._pos_anim.setStartValue(self._target_pos + QPoint(0, 12))
+            self._pos_anim.setEndValue(self._target_pos)
+            self._pos_anim.start()
+        else:
+            self.move(self._target_pos)
         self._timer.start(2600)
 
     def _fade_out(self) -> None:
@@ -471,11 +577,20 @@ class Toast(QWidget):
         self._anim.setStartValue(self._effect.opacity())
         self._anim.setEndValue(0.0)
         self._anim.start()
+        self._pos_anim.stop()
+        if motion.enabled():
+            self._pos_anim.setDuration(180)
+            self._pos_anim.setStartValue(QPoint(self.pos()))
+            self._pos_anim.setEndValue(self._target_pos + QPoint(0, 8))
+            self._pos_anim.start()
 
     def _on_anim_finished(self) -> None:
         # 只有真的淡到透明才隐藏；淡入结束（opacity=1）不能隐藏
         if self._effect.opacity() <= 0.01:
             self.hide()
+            self._pos_anim.stop()
+            self._pos_anim.setEndValue(self._target_pos)
+            self.move(self._target_pos)
 
     def _resize_to_text(self) -> None:
         metrics = QFontMetrics(self.font())
@@ -506,7 +621,11 @@ class Toast(QWidget):
         parent = self.parentWidget()
         if parent is None:
             return
-        self.move((parent.width() - self.width()) // 2, parent.height() - self.height() - 72)
+        self._target_pos = QPoint(
+            (parent.width() - self.width()) // 2,
+            parent.height() - self.height() - 72)
+        if not self._pos_anim.state() == QPropertyAnimation.State.Running:
+            self.move(self._target_pos)
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -601,7 +720,10 @@ class TrayHint(QWidget):
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
+        self._timer.timeout.connect(self.dismiss)
+
+    def dismiss(self) -> None:
+        _notice_dismiss_motion(self)
 
     def popup(self, seconds: float = 4.0) -> None:
         """刷新中英文文案，定位到当前屏幕可用区域右下角并显示。"""
@@ -610,12 +732,12 @@ class TrayHint(QWidget):
         self.cap.setText(i18n.t("点击即可完全退出"))
         self.btn_quit.setToolTip(i18n.t("点击即可完全退出，结束整个程序"))
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        target = self.pos()
         if screen is not None:
             geo = screen.availableGeometry()
-            self.move(geo.right() - self.width() - 17,
-                      geo.bottom() - self.height() - 17)
-        self.show()
-        self.raise_()
+            target = QPoint(geo.right() - self.width() - 17,
+                            geo.bottom() - self.height() - 17)
+        _notice_popup_motion(self, target)
         self._timer.start(int(max(1.0, min(30.0, float(seconds)))) * 1000)
 
     def enterEvent(self, e):
@@ -623,14 +745,13 @@ class TrayHint(QWidget):
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        if self.isVisible():
+        if self.isVisible() and not getattr(self, "_hx_dismissing", False):
             # 鼠标移开后 0.7 秒即收起，不重新等一整轮
             self._timer.start(700)
         super().leaveEvent(e)
 
     def hideEvent(self, e):
-        self._timer.stop()
-        super().hideEvent(e)
+        _notice_hide_cleanup(self, e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -708,7 +829,7 @@ class CornerNotice(QWidget):
             f"border:1px solid {theme.LINE2}; border-radius:8px;"
             "font-size:14px; font-weight:700; padding:0;}"
             f"QPushButton:hover{{color:{theme.TEXT}; border-color:{theme.TEXT3};}}")
-        self.btn_close.clicked.connect(self.hide)
+        self.btn_close.clicked.connect(self.dismiss)
         self.cap = QLabel()
         self.cap.setAlignment(Qt.AlignCenter)
         self.cap.setStyleSheet(
@@ -720,7 +841,10 @@ class CornerNotice(QWidget):
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
+        self._timer.timeout.connect(self.dismiss)
+
+    def dismiss(self) -> None:
+        _notice_dismiss_motion(self)
 
     def popup(self, title: str, body: str, kind: str = "ok", seconds: float = 4.0) -> None:
         """显示提示。title/body 传中文原句即可，内部走 i18n.t 自动翻成当前语言。"""
@@ -754,12 +878,12 @@ class CornerNotice(QWidget):
             f"QPushButton:hover{{color:{theme.TEXT}; border-color:{theme.TEXT3};}}")
         self.setFixedSize(target_w, 86)
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        target = self.pos()
         if screen is not None:
             geo = screen.availableGeometry()
-            self.move(geo.right() - self.width() - 17,
-                      geo.bottom() - self.height() - 17)
-        self.show()
-        self.raise_()
+            target = QPoint(geo.right() - self.width() - 17,
+                            geo.bottom() - self.height() - 17)
+        _notice_popup_motion(self, target)
         self._timer.start(int(max(1.0, min(30.0, float(seconds)))) * 1000)
 
     def enterEvent(self, e):
@@ -767,18 +891,17 @@ class CornerNotice(QWidget):
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        if self.isVisible():
+        if self.isVisible() and not getattr(self, "_hx_dismissing", False):
             self._timer.start(700)
         super().leaveEvent(e)
 
     def hideEvent(self, e):
-        self._timer.stop()
-        super().hideEvent(e)
+        _notice_hide_cleanup(self, e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             e.accept()
-            self.hide()
+            self.dismiss()
             return
         super().mousePressEvent(e)
 

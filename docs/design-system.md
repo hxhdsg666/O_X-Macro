@@ -106,18 +106,27 @@
 
 ## 连点器多点位坐标（先后顺序 / 同时点 · 桌面端）
 
-- **入口**：连点器「点击位置」分段控件扩展为三档「跟随鼠标 / 固定坐标 / 多点位」（`pos_mode» 新增 `multi»，原有 `follow»/`fixed» 与单点坐标预设完全保留）。切到「多点位」时左栏「节奏参数」下方显示「多点位坐标」卡片：
-  - 点位方式：`先后顺序» / `同时点» 分段切换（`multi_mode» = `sequence» / `parallel»）；
-  - 点位列表：每行 22px 实心青柠序号圆 + 物理坐标（等宽数字）+ 26×26 的 `↑»（前移，首行禁用）、`↓»（后移，末行禁用）、`×»（删除，珊瑚色字）；刷新列表时对移除行先 `hide() + setParent(None)» 再 `deleteLater()»，杜绝延迟删除导致的旧行叠画；
-  - 操作行：`＋ 屏幕取点»（打开多点取点层）+ `清空»；下方复选框「屏幕上显示点位圆圈与序号」（`show_point_marks»，默认开）与「顺序模式接着上次位置点」（`multi_resume»）。
-- **全屏多点取点 `MultiPointPicker»（`app/core/picker.py»）**：
-  - 覆盖整个虚拟桌面，坐标一律存**物理像素**（`native_cursor_pos()»，与 `ScreenPicker» / `pynput» 一致，125%/150% DPI 下不偏移）；
-  - 点画布空白处（或拖动后松开）立即落下编号圆圈并弹 360ms 扩散脉冲环，**确认前不写入配置**；顺序模式下圆圈之间画细顺序连线；顶部条显示 `先后 1→2»/`同时点»、`撤销»、`清空»、`取消»、`确认 (N)»；底部选中圈时显示序号坐标与 `前移 / 后移 / 删除»；
-  - 支持按住圆圈直接拖动微调位置、方向键 1px / Shift+方向键 10px 像素微调、Delete 删除选中、Enter 确认、Esc / 右键取消；
-  - 主窗口在取点前隐藏、结束后恢复（与单点 `pick_point» 一致）。
-- **常驻标记层 `PointMarksOverlay»**：`Qt.Tool | FramelessWindowHint | WindowStaysOnTopHint» + `WA_TransparentForMouseEvents» + `WA_ShowWithoutActivating»，不进任务栏、不抢焦点、不拦截任何鼠标点击；画出序号圆与顺序连线，连点引擎每命中一次通过 `hit_seq» / `last_hits» 触发对应圆圈的扩散脉冲环（只动小圆环、不闪屏）。
-- **引擎与点击派发（`app/core/clicker.py»）**：
-  - `ClickConfig» 新增 `points»（默认 `()»）、`multi_mode="sequence"»、`multi_resume=False»、`start_point_idx=0»（默认全空时走原单点/跟随逻辑，向后兼容）；纯函数 `click_plan(cfg, cursor)» 返回目标位置、下一游标与本拍点击数，顺序模式每拍点 1 个并循环游标、同时点每拍点全部且计数累加点数；
-  - 鼠标输出 + 瞬按（`hold_ms=0»）+ Windows 原生鼠标实例时，同时点用 `batch_mouse_click» 把全部点位的移动+按下/移动+抬起（`ABSOLUTE | VIRTUALDESK» 归一化虚拟屏坐标）组装进**一次 SendInput 原子批次**发出；非 Windows / 注入 mock / 长按输出时自动退回逐点循环；
-  - 按键释放统一加 `try/finally»，急停中断长按时也保证松开鼠标键/键盘键，不卡键；
-  - 配置持久化在 `config["clicker"]» 的 `points»、`multi_mode»、`multi_resume»、`show_point_marks»、`point_cursor»；停止引擎时把 `last_point_idx» 写回 `point_cursor» 供「接着上次位置点」续点。
+- **入口**：连点器「点击位置」分段控件为三档「跟随鼠标 / 固定坐标 / 多点位」（`pos_mode` 支持 `follow` / `fixed` / `multi`，单点坐标预设完全保留）。切到「多点位」时左栏「节奏参数」下方显示「多点位坐标」卡片：
+  - 点位方式：`先后顺序` / `同时点` 分段切换（`multi_mode` = `sequence` / `parallel`）；
+  - **循环次数（多点位专用）**：独立 `NumberBox`（`multi_cycles`，单位「轮」，默认 `0`），**`0` = 无限循环**，`1` = 所有点完整走一遍（先后顺序下 `1` 轮 = 按 `1→2→…→N` 每个点各点一次，不再像旧版总次数那样设 `1` 只点第 1 个点就停）；多点位模式下左侧按单点累计的「点击次数」（`repeat`）自动禁用置灰并提示改用「循环次数」，切回单点/固定/跟随即恢复；
+  - 点位列表：每行序号圆 + 物理坐标（等宽数字）+ `↑`（前移）/ `↓`（后移）/ `×`（删除）；刷新列表时对移除行先 `hide() + setParent(None)` 再 `deleteLater()`；
+  - 操作行：`＋ 屏幕取点` + `清空`；下方复选框「屏幕上显示点位圆圈与序号」（`show_point_marks`，默认开）与「顺序模式接着上次位置点」（`multi_resume`）。
+- **全屏多点取点 `MultiPointPicker`（`app/core/picker.py`）**：
+  - 覆盖整个虚拟桌面，坐标一律存**物理像素**（`native_cursor_pos()`，与 `ScreenPicker` / `pynput` 一致，高 DPI 下不偏移）；
+  - 点画布空白处（或拖动后松开）落下编号圆圈并弹 360ms 扩散脉冲环，**确认前不写入配置**；顶部条含 `先后 1→2` / `同时点`、`撤销`、`清空`、`取消`、`确认 (N)`；底部选中圈时显示序号坐标与 `前移 / 后移 / 删除`；
+  - 支持拖动微调、方向键 1px / Shift+方向键 10px、Delete 删除、Enter 确认、Esc / 右键取消；
+  - 主窗口在取点前隐藏、结束后恢复（与单点 `pick_point` 一致）。
+- **常驻标记层 `PointMarksOverlay`（真实 Win32 鼠标穿透）**：
+  - 窗口标志：`Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus`，属性 `WA_TranslucentBackground` / `WA_TransparentForMouseEvents` / `WA_ShowWithoutActivating`；
+  - **为什么必须原生兜底**：仅用 `WA_TransparentForMouseEvents` 时 Win32 扩展样式里 `WS_EX_TRANSPARENT` 并未置位，分层窗口（`WS_EX_LAYERED`）在 Windows 下只对 `alpha=0` 像素放行，画出的实心编号圆（`alpha>0`）会拦截鼠标——导致圆圈盖住的地方用户自己点不了、连点器也全点在标记层上。`showEvent` 及下一轮事件循环调用 `_ensure_click_through()`，用独立 `WinDLL("user32")` 显式置位 `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 并 `SetWindowPos` 刷新，确保圆圈中心也 100% 穿透到下方窗口（已用 `WindowFromPoint` 与真实鼠标点击实测验证）。
+- **引擎与点击派发（`app/core/clicker.py`）**：
+  - `ClickConfig` 含 `points`、`multi_mode`、`multi_cycles=0`、`multi_resume=False`、`start_point_idx=0`；`multi_cycles` 统计完整轮数：顺序模式每 `len(points)` 拍累计 1 轮，同时点每拍累计 1 轮，达到 `multi_cycles`（>0 时）最后一拍发出 `tick` 后立即停止（不多等一拍间隔）；配置持久化键为 `clicker.multi_cycles`；
+  - **同时点投递**：鼠标输出 + 原生鼠标实例时调用 `_fire_parallel_mouse`：每个点 `瞬移到物理坐标 → 1ms 光标落位（stop.wait 可打断）→ 按压 max(5ms, hold_ms) → 松开` 极速连续完成，整拍约 `6N` 毫秒。避免单次 `SendInput` 多组绝对移动/瞬按在 0ms 按压下被系统合并、或目标读实时 `GetCursorPos` 时全部落在最后一点；
+  - 按键释放统一加 `try/finally`，急停中断时也保证松开鼠标键/键盘键；
+  - 停止引擎时把 `last_point_idx`（下一个待点下标）写回 `point_cursor` 供「接着上次位置点」续点。
+- **点位方案（`SchemeStore` + `SchemeRow`，v1.3.2）**：
+  - 多点位卡片「循环次数」下方新增「点位方案」区（`form_row_wide`，hint「保存整套点位与循环设置，随时一键套用」）；存储 `app/core/presets.py::SchemeStore` 写 `%APPDATA%/huXuh_Macro/schemes.json`，字段 `id / name / points / multi_mode / multi_cycles / multi_resume`，损坏时加载即重建空列表；
+  - 行控件 `SchemeRow`：点数徽章 + 名称 + `SEQ · ×N` / `PAR · ×N` 等宽概要 + `套用 / 取消套用` 同位按钮 + `×` 删除；套用行走 `ACCENT_SOFT` 左 3px 高亮（与 `CoordRow` 同一语言）；
+  - 「＋ 存为方案」经 `NameSchemeDialog` 命名（摘要行自动带 `N 个点位 · 顺序 · 循环 N 轮`），「更新方案」把当前配置写回套用中的方案；
+  - **套用语义**：套用一次性恢复点位 / 顺序 / 轮数 / 续点并切到多点位模式；手动微调保留高亮（作为更新目标），`清空` 或重新屏幕取点这类整体替换才取消套用；`clicker.scheme` 记录套用 id，重启后按磁盘方案恢复高亮；
+  - 词条已在 `i18n.py` 补齐英文（`Point Schemes / ＋ Save Scheme / Update Scheme / Applied scheme…`），方案名作为用户数据不参与翻译。

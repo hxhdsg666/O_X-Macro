@@ -184,7 +184,7 @@
       var nc = 'hx-float-btn ' + (cls || '') + (dim ? ' dim' : ''); if (b.className !== nc) b.className = nc;
       if (b.disabled) b.disabled = false;
     }
-    setB('#fpCk', c.running ? '■ ' + t('停止连点') : '▶ ' + t('开始连点'), c.running ? 'danger' : 'primary', rec.active);
+    setB('#fpCk', c.running ? '■ ' + t('停止连点') : '▶ ' + t('开始连点'), c.running ? 'danger' : 'primary', rec.active || (!c.running && !HX.canRun('clicker')));
     setB('#fpCkP', c.paused ? t('继续') : t('暂停'), '', !c.running);
     var om = S().clicker.outputMode || 'tap'; setB('#fpCkOut', t('输出：') + t(om === 'hold' ? '长按' : (om === 'double' ? '双击' : '轻点')), '', false);
     UI.$$('[data-fiv]', panel).forEach(function (b) { b.classList.toggle('on', Math.abs(Number(b.getAttribute('data-fiv')) - Number(S().clicker.intervalMs)) < 0.01); });
@@ -198,12 +198,12 @@
 
     var es = HX.editorScript();
     setB('#fpScName', es.name || t('点选脚本'), 'sc-name', false);
-    setB('#fpPb', pb.active ? t('停止回放') : t('回放脚本'), pb.active ? 'danger' : 'primary', c.running || rec.active);
+    setB('#fpPb', pb.active ? t('停止回放') : t('回放脚本'), pb.active ? 'danger' : 'primary', c.running || rec.active || (!pb.active && !HX.canRun('macro')));
     setB('#fpPbP', pb.paused ? t('继续') : t('暂停'), '', !pb.active);
     var hasCp = HX.hasCheckpoint && HX.hasCheckpoint(), cp = S().macro.checkpoint;
     setB('#fpCont', (pb.active && pb.paused) ? t('继续回放') : (hasCp && cp && cp.idx > 0 ? t('接着 {0}', cp.idx + 1) : t('接着上次')), hasCp ? 'on' : '', !hasCp && !(pb.active && pb.paused));
     setB('#fpOrigin', t('回原页回放'), '', c.running || rec.active || !es.events.length);
-    setB('#fpRec', rec.active ? t('停止并保存') : t('录制手势'), rec.active ? 'danger' : '', false);
+    setB('#fpRec', rec.active ? t('停止并保存') : t('录制手势'), rec.active ? 'danger' : '', !rec.active && !HX.canRun('macro'));
     var scBox = panel.querySelector('#fpScList');
     if (scBox) {
       if (scListOpen) {
@@ -359,6 +359,7 @@
       case 'clearPt': if (HX.commitClickerPoints) HX.commitClickerPoints([]); HX.pushOverlayConfig && HX.pushOverlayConfig(); break;
       case 'ckOut': { var m = S().clicker.outputMode || 'tap'; S().clicker.outputMode = m === 'tap' ? 'hold' : (m === 'hold' ? 'double' : 'tap'); HX.save(); break; }
       case 'tryPt': {
+        if (!HX.requireBranch('clicker')) break;
         var p0 = (HX.clickerPoints && HX.clickerPoints()[0]) || S().clicker.point || { x: 0.5, y: 0.5 };
         HX.ripple(p0.x * innerWidth, p0.y * innerHeight, 'tap'); HX.dispatchTapAt(p0.x * innerWidth, p0.y * innerHeight); break;
       }
@@ -488,6 +489,8 @@
     ball.addEventListener('pointerdown', function (e) {
       dragging = true; down = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pos.px, py: pos.y * global.innerHeight, moved: false };
       try { ball.setPointerCapture(e.pointerId); } catch (err) {}
+      // 按球即弹一下；拖动时由 pointermove 的弹跳移除
+      UI.pop(ball, 'boing', 460);
     });
     ball.addEventListener('pointermove', function (e) {
       if (!dragging || !down || e.pointerId !== down.id) return;

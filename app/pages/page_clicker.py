@@ -14,16 +14,21 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .. import config, i18n, icons, theme
+from .. import config, i18n, icons, motion, theme
 from ..core import estop, hotkeys, power, unified
 from ..core.clicker import ClickConfig, ClickerEngine, TriggerWatcher
 from ..core.keys import DEFAULT_OUTPUT, DEFAULT_TRIGGER, KeyBind
-from ..core.picker import MultiPointPicker, NameCoordDialog, PointMarksOverlay, ScreenPicker
-from ..core.presets import PresetStore
+from ..core.picker import (
+    MultiPointPicker, NameCoordDialog, NameSchemeDialog, PointMarksOverlay, ScreenPicker,
+)
+from ..core.presets import PresetStore, SchemeStore
+from ..power_switch import BranchSwitchBar
 from ..widgets import (
     Block, Card, ChipRow, NumberBox, Segmented, SliderRow, Stat, hline,
 )
-from ._common import BindField, ResponsivePage, form_row, left_output_guard, ruled
+from ._common import (
+    BindField, ResponsivePage, form_row, form_row_wide, left_output_guard, ruled,
+)
 
 RHYTHMS = [("steady", "稳定"), ("ramp", "越点越快"), ("wave", "呼吸节奏")]
 
@@ -238,6 +243,115 @@ class PointRow(QFrame):
         h.addWidget(del_btn, 0)
 
 
+class SchemeRow(QFrame):
+    """点位方案的一行：点数徽章 + 名称 + 概要（SEQ/PAR/轮数）+ 套用 / 删除。"""
+
+    apply_clicked = Signal(object)
+    cancel_clicked = Signal(object)
+    delete_clicked = Signal(object)
+
+    def __init__(self, scheme, parent=None):
+        super().__init__(parent)
+        self._scheme = scheme
+        self._active = False
+        self.setObjectName("SchemeRow")
+        self.setFixedHeight(34)
+
+        h = QHBoxLayout(self)
+        h.setContentsMargins(10, 0, 6, 0)
+        h.setSpacing(8)
+
+        badge = QLabel(str(len(scheme.points)))
+        badge.setFixedSize(22, 22)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(
+            "QLabel{background:" + theme.ACCENT_SOFT + "; color:" + theme.ACCENT
+            + "; border-radius:11px; font-size:11px; font-weight:700;}"
+        )
+        h.addWidget(badge, 0)
+
+        self.name = QLabel(scheme.name)
+        self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:13px;")
+
+        seq = "SEQ" if scheme.multi_mode == "sequence" else "PAR"
+        self.meta = QLabel(f"{seq} · ×{int(scheme.multi_cycles)}")
+        self.meta.setStyleSheet(
+            f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
+        )
+        self.meta.setFixedWidth(84)
+        self.meta.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.meta.setToolTip(i18n.t("套用这套方案（点位、顺序与循环次数一起恢复）"))
+
+        self.apply_btn = QPushButton(i18n.t("套用"))
+        self.apply_btn.setCursor(Qt.PointingHandCursor)
+        self.apply_btn.setFixedSize(78, 26)
+        self.apply_btn.setToolTip(i18n.t("套用这套方案（点位、顺序与循环次数一起恢复）"))
+        self.apply_btn.clicked.connect(self._on_apply_clicked)
+
+        del_btn = QPushButton("×")
+        del_btn.setCursor(Qt.PointingHandCursor)
+        del_btn.setFixedSize(24, 24)
+        del_btn.setToolTip(i18n.t("删除这个方案"))
+        del_btn.setStyleSheet(
+            f"QPushButton{{background:transparent; border:none; color:{theme.TEXT3};"
+            "font-size:14px; padding:0;}"
+            f"QPushButton:hover{{color:{theme.DANGER};}}"
+        )
+        del_btn.clicked.connect(lambda: self.delete_clicked.emit(self._scheme))
+
+        h.addWidget(self.name, 1)
+        h.addWidget(self.meta)
+        h.addWidget(self.apply_btn)
+        h.addWidget(del_btn)
+        self._restyle()
+
+    def _on_apply_clicked(self) -> None:
+        # 生效中的那一行，按钮变成「取消套用」；同一个按钮承担套用 / 取消两个动作
+        (self.cancel_clicked if self._active else self.apply_clicked).emit(self._scheme)
+
+    def set_active(self, active: bool) -> None:
+        if active == self._active:
+            return
+        self._active = active
+        self._restyle()
+
+    def _restyle(self) -> None:
+        lay = self.layout()
+        if lay is not None:
+            lay.setContentsMargins(7 if self._active else 10, 0, 6, 0)
+        if self._active:
+            self.setStyleSheet(
+                f"QFrame#SchemeRow{{background:{theme.ACCENT_SOFT}; border:none;"
+                f"border-left:3px solid {theme.ACCENT}; border-radius:7px;}}"
+            )
+            self.name.setStyleSheet(f"color:{theme.ACCENT}; font-size:13px;")
+            self.meta.setStyleSheet(
+                f"color:{theme.ACCENT}; font-size:11px; font-family:{theme.MONO};"
+            )
+            self.apply_btn.setText(i18n.t("取消套用"))
+            self.apply_btn.setToolTip(i18n.t("取消套用这个方案，点位保持不变"))
+            self.apply_btn.setStyleSheet(
+                f"QPushButton{{background:transparent; border:1px solid {theme.ACCENT};"
+                f"border-radius:7px; color:{theme.ACCENT}; font-size:12px; padding:0 8px;}}"
+                f"QPushButton:hover{{background:{theme.ACCENT_SOFT};}}"
+            )
+        else:
+            self.setStyleSheet(
+                "QFrame#SchemeRow{background:transparent; border:none; border-radius:7px;}"
+            )
+            self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:13px;")
+            self.meta.setStyleSheet(
+                f"color:{theme.TEXT3}; font-size:11px; font-family:{theme.MONO};"
+            )
+            self.apply_btn.setText(i18n.t("套用"))
+            self.apply_btn.setToolTip(i18n.t("套用这套方案（点位、顺序与循环次数一起恢复）"))
+            self.apply_btn.setStyleSheet(
+                f"QPushButton{{background:{theme.ACCENT_SOFT}; border:none; border-radius:7px;"
+                f"color:{theme.ACCENT}; font-size:12px; padding:0 8px;}}"
+                f"QPushButton:hover{{background:{theme.ACCENT}; color:{theme.ON_ACCENT};}}"
+            )
+
+
 # ---------------------------------------------------------------------------
 # 页面
 # ---------------------------------------------------------------------------
@@ -260,6 +374,8 @@ class ClickerPage(ResponsivePage):
         self.watcher = TriggerWatcher(self._trigger)
         self.store = PresetStore()
         self._active_preset = self.store.get(str(self._cfg.get("preset") or ""))
+        self.schemes = SchemeStore()
+        self._active_scheme = self.schemes.get(str(self._cfg.get("scheme") or ""))
         self._points = self._load_points(self._cfg.get("points"))
         self._multi_mode = "parallel" if self._cfg.get("multi_mode") == "parallel" else "sequence"
         self._point_cursor = max(0, int(self._cfg.get("point_cursor", 0) or 0))
@@ -300,18 +416,58 @@ class ClickerPage(ResponsivePage):
         self._refresh_summary()
         self._wire_autosave()
         self._refresh_point_rows()
+        self._refresh_schemes()
         self._note_timer = QTimer(self)
         self._note_timer.setSingleShot(True)
         self._note_timer.setInterval(5000)
         self._note_timer.timeout.connect(self._refresh_summary)
         power.changed_signal().connect(self._on_power_changed)
+        power.branch_signal().connect(self._on_branch_changed)
+        self.watcher.set_trigger_enabled(power.branch_on("clicker"))
+        self._sync_branch_ui()
 
     def _on_power_changed(self, on: bool) -> None:
-        """总开关重新打开时立即清掉拦截提示，恢复正常摘要。"""
-        if on:
-            if hasattr(self, "_note_timer"):
-                self._note_timer.stop()
-            self._refresh_summary()
+        """总开关切换：总闸断开立即停连点，并同步支路条与门控提示。"""
+        if not on and self.engine.is_running():
+            self.stop()
+        self._sync_branch_ui()
+        self._refresh_summary()
+
+    def _on_branch_bar_toggled(self, on: bool) -> None:
+        power.set_branch_on("clicker", on)
+
+    def _on_branch_changed(self, part: str, on: bool) -> None:
+        if part != "clicker":
+            return
+        if not on and self.engine.is_running():
+            # 只停连点这一支路，不牵连宏/脚本支路
+            self.stop()
+        if hasattr(self, "_note_timer"):
+            self._note_timer.stop()
+        self._sync_branch_ui()
+        self._refresh_summary()
+
+    def _sync_branch_ui(self) -> None:
+        ok = power.branch_on("clicker")
+        if hasattr(self, "branch_bar"):
+            self.branch_bar.set_on(ok, emit=False)
+            self.branch_bar.set_master_on(power.on())
+        running = self.engine.is_running()
+        # 触发键随支路开关通断；监听本体保持开启，Esc 急停永远有效
+        if not running:
+            # 空闲时只要支路开着就允许触发（触发键==输出键只在运行期间临时屏蔽）
+            self.watcher.set_trigger_enabled(ok)
+        if not running:
+            off_labels = (i18n.t("总开关已关"), i18n.t("支路已关闭"),
+                          "总开关已关", "支路已关闭")
+            if not power.on():
+                self._set_state("总开关已关", False)
+            elif not ok:
+                self._set_state("支路已关闭", False)
+            elif self.state_label.text() in off_labels:
+                self._set_state("已就绪", False)
+        if hasattr(self, "btn_start"):
+            self.btn_start.setEnabled(running or ok)
 
     # ------------------------------------------------------------------
     # 配置存取
@@ -347,8 +503,10 @@ class ClickerPage(ResponsivePage):
             "rhythm": RHYTHMS[max(0, self.rhythm_seg.index())][0] if hasattr(self, "rhythm_seg") else "steady",
             "pos_mode": pos_mode,
             "preset": self._active_preset.pid if self._active_preset else "",
+            "scheme": self._active_scheme.sid if self._active_scheme else "",
             "points": [[int(x), int(y)] for x, y in self._points],
             "multi_mode": self._multi_mode,
+            "multi_cycles": int(self.multi_cycles.value()) if hasattr(self, "multi_cycles") else 0,
             "multi_resume": bool(self.multi_resume_chk.isChecked()) if hasattr(self, "multi_resume_chk") else False,
             "show_point_marks": bool(self.show_marks_chk.isChecked()) if hasattr(self, "show_marks_chk") else True,
             "point_cursor": int(self._point_cursor),
@@ -359,7 +517,10 @@ class ClickerPage(ResponsivePage):
         self.interval.valueChanged.connect(lambda _v: self._save_config())
         self.rhythm_seg.changed.connect(lambda _i: self._save_config())
         self.jitter.changed.connect(lambda _v: self._save_config())
-        for box in (self.repeat, self.delay, self.hold):
+        boxes = [self.repeat, self.delay, self.hold]
+        if hasattr(self, "multi_cycles"):
+            boxes.append(self.multi_cycles)
+        for box in boxes:
             box.valueChanged.connect(lambda _v: self._save_config())
 
     # ------------------------------------------------------------------
@@ -423,11 +584,17 @@ class ClickerPage(ResponsivePage):
         acts.setSpacing(6)
         acts.addStretch(1)
 
+        self.branch_bar = BranchSwitchBar(
+            "clicker", "连点支路",
+            "连点支路：关闭后即使总开关开着，连点热键与开始也不会触发")
+        self.branch_bar.toggled.connect(self._on_branch_bar_toggled)
+        acts.addWidget(self.branch_bar)
+
         self.btn_start = QPushButton("开始连点")
         self.btn_start.setProperty("variant", "primary")
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.setFixedHeight(40)
-        self.btn_start.setMinimumWidth(172)   # 英文 Start Clicking 自适应不截字
+        self.btn_start.setMinimumWidth(186)   # 英文 Start Clicking 与支路条对齐不截字
         self.btn_start.clicked.connect(self.toggle)
         self.btn_note = QLabel("")
         self.btn_note.setAlignment(Qt.AlignCenter)
@@ -512,7 +679,9 @@ class ClickerPage(ResponsivePage):
 
         self.repeat = NumberBox(_num(self._cfg, "repeat", 0, 0, 999999), "次",
                                 minimum=0, maximum=999999, step=1)
-        body.addWidget(ruled(form_row("点击次数", self.repeat, hint="0次即为无限循环")))
+        self._repeat_row = form_row("点击次数", self.repeat, hint="0次即为无限循环")
+        self._repeat_hint = self._repeat_row.findChild(QLabel, "FieldHint")
+        body.addWidget(ruled(self._repeat_row))
 
         self.delay = NumberBox(_num(self._cfg, "delay_ms", 300, 0, 60000), "ms",
                                minimum=0, maximum=60000, step=100)
@@ -527,6 +696,7 @@ class ClickerPage(ResponsivePage):
         self.card_points.setVisible(self.pos_seg.index() == 2)
         wv.addWidget(self.card_points)
         wv.addStretch(1)
+        self._sync_repeat_row()
         return wrap
 
     def _build_points_card(self) -> Card:
@@ -539,6 +709,16 @@ class ClickerPage(ResponsivePage):
                                    1 if self._multi_mode == "parallel" else 0)
         self.multi_seg.changed.connect(self._on_multi_mode)
         body.addWidget(ruled(form_row("点位方式", self.multi_seg)))
+
+        self.multi_cycles = NumberBox(_num(self._cfg, "multi_cycles", 0, 0, 999999), "轮",
+                                      minimum=0, maximum=999999, step=1)
+        self.multi_cycles.setToolTip(i18n.t("多点位专用循环次数：0 为无限循环；先后顺序下 1 轮 = 所有点按顺序各点一次"))
+        body.addWidget(ruled(form_row(
+            "循环次数", self.multi_cycles, hint="0 = 无限循环；1 = 所有点完整走一遍")))
+
+        body.addWidget(form_row_wide(
+            "点位方案", self._build_scheme_bar(),
+            hint="保存整套点位与循环设置，随时一键套用"))
 
         inner = QWidget()
         iv = QVBoxLayout(inner)
@@ -595,6 +775,173 @@ class ClickerPage(ResponsivePage):
         body.addWidget(inner)
         return card
 
+    def _build_scheme_bar(self) -> QWidget:
+        """点位方案区：已保存方案列表 + 「存为方案 / 更新方案」按钮。"""
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 2, 0, 0)
+        v.setSpacing(8)
+
+        self.scheme_scroll = QScrollArea()
+        self.scheme_scroll.setWidgetResizable(True)
+        self.scheme_scroll.setFrameShape(QFrame.NoFrame)
+        self.scheme_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scheme_scroll.setMinimumHeight(76)
+        self.scheme_scroll.setMaximumHeight(118)
+        self.scheme_scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+        holder = QWidget()
+        holder.setAttribute(Qt.WA_StyledBackground, False)
+        self.scheme_list = QVBoxLayout(holder)
+        self.scheme_list.setContentsMargins(0, 0, 0, 0)
+        self.scheme_list.setSpacing(2)
+        self.scheme_list.addStretch(1)
+        self.scheme_scroll.setWidget(holder)
+        v.addWidget(self.scheme_scroll)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        self.btn_scheme_save = QPushButton("＋ 存为方案")
+        self.btn_scheme_save.setProperty("variant", "ghost")
+        self.btn_scheme_save.setCursor(Qt.PointingHandCursor)
+        self.btn_scheme_save.setFixedHeight(30)
+        self.btn_scheme_save.setToolTip(i18n.t("保存当前点位与循环设置为一个新的方案"))
+        self.btn_scheme_save.clicked.connect(self._save_scheme_as)
+        btns.addWidget(self.btn_scheme_save, 1)
+        self.btn_scheme_update = QPushButton("更新方案")
+        self.btn_scheme_update.setProperty("variant", "ghost")
+        self.btn_scheme_update.setCursor(Qt.PointingHandCursor)
+        self.btn_scheme_update.setFixedHeight(30)
+        self.btn_scheme_update.setToolTip(i18n.t("把当前点位与循环设置写回套用的方案"))
+        self.btn_scheme_update.clicked.connect(self._update_scheme)
+        btns.addWidget(self.btn_scheme_update, 1)
+        v.addLayout(btns)
+        return w
+
+    # -- 点位方案 -----------------------------------------------------------
+    def _next_scheme_name(self) -> str:
+        return f"{i18n.t('方案')} {len(self.schemes.items) + 1}"
+
+    def _scheme_summary(self) -> str:
+        cyc = int(self.multi_cycles.value()) if hasattr(self, "multi_cycles") else 0
+        mode = i18n.t("先后顺序") if self._multi_mode == "sequence" else i18n.t("同时点")
+        return (f"{len(self._points)} {i18n.t('个点位')} · {mode}"
+                f" · {i18n.t('循环')} {cyc} {i18n.t('轮')}")
+
+    def _refresh_schemes(self) -> None:
+        if not hasattr(self, "scheme_list"):
+            return
+        while self.scheme_list.count() > 1:
+            item = self.scheme_list.takeAt(0)
+            w = item.widget() if item is not None else None
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        active_sid = self._active_scheme.sid if self._active_scheme else None
+        for i, scheme in enumerate(self.schemes.items):
+            row = SchemeRow(scheme)
+            row.set_active(scheme.sid == active_sid)
+            row.apply_clicked.connect(self._on_scheme_row_clicked)
+            row.cancel_clicked.connect(self._on_scheme_row_clicked)
+            row.delete_clicked.connect(self._delete_scheme)
+            self.scheme_list.insertWidget(self.scheme_list.count() - 1, row)
+            motion.pop_in(row, dy=8, delay=i * 45)
+        if not self.schemes.items:
+            empty = QLabel(i18n.t("还没有方案：调好点位后点「＋ 存为方案」保存一套，随时套用"))
+            empty.setWordWrap(True)
+            empty.setStyleSheet("color:" + theme.TEXT3 + "; font-size:12px; padding:4px 2px; background:transparent;")
+            self.scheme_list.insertWidget(0, empty)
+        if hasattr(self, "btn_scheme_update"):
+            self.btn_scheme_update.setEnabled(self._active_scheme is not None)
+
+    def _find_scheme_row(self, sid: str):
+        if not hasattr(self, "scheme_list"):
+            return None
+        for i in range(self.scheme_list.count()):
+            it = self.scheme_list.itemAt(i)
+            w = it.widget() if it is not None else None
+            if isinstance(w, SchemeRow) and getattr(w, "_scheme", None) is not None \
+                    and w._scheme.sid == sid:
+                return w
+        return None
+
+    def _on_scheme_row_clicked(self, scheme) -> None:
+        if self._active_scheme is not None and scheme.sid == self._active_scheme.sid:
+            # 再点一次取消套用：高亮清掉，点位保持不变
+            self._active_scheme = None
+            self._refresh_schemes()
+            self._save_config()
+            return
+        self._apply_scheme(scheme)
+
+    def _apply_scheme(self, scheme) -> None:
+        self._points = [(int(x), int(y)) for x, y in scheme.points]
+        self._multi_mode = scheme.multi_mode
+        self.multi_seg.setIndex(0 if scheme.multi_mode == "sequence" else 1)
+        self.multi_cycles.setValue(int(scheme.multi_cycles))
+        self.multi_resume_chk.setChecked(bool(scheme.multi_resume))
+        self._point_cursor = 0
+        self._active_scheme = scheme
+        self.pos_seg.setIndex(2)
+        self._on_pos_mode(2)
+        self._refresh_schemes()
+        row = self._find_scheme_row(scheme.sid)
+        if row is not None:
+            motion.glow(row, theme.ACCENT)
+        self._note(i18n.t("已套用方案") + " " + scheme.name)
+
+    def _save_scheme_as(self) -> None:
+        if not self._points:
+            self._note("还没有点位，先「＋ 屏幕取点」添加再保存方案", error=True)
+            return
+        dlg = NameSchemeDialog(self.window(), self._next_scheme_name(), self._scheme_summary())
+        if dlg.exec() != QDialog.Accepted:
+            return
+        scheme = self.schemes.add(
+            dlg.name, self._points, self._multi_mode,
+            int(self.multi_cycles.value()) if hasattr(self, "multi_cycles") else 0,
+            bool(self.multi_resume_chk.isChecked()) if hasattr(self, "multi_resume_chk") else False,
+        )
+        self._active_scheme = scheme
+        self._refresh_schemes()
+        self._save_config()
+        row = self._find_scheme_row(scheme.sid)
+        if row is not None:
+            motion.glow(row, theme.ACCENT)
+        self._note(i18n.t("已保存方案") + " " + scheme.name)
+
+    def _update_scheme(self) -> None:
+        if self._active_scheme is None:
+            self._note("先套用一个方案，再点「更新方案」把当前点位写回去", error=True)
+            return
+        if not self._points:
+            self._note("当前没有点位，无法更新方案", error=True)
+            return
+        self.schemes.update(
+            self._active_scheme.sid, self._points, self._multi_mode,
+            int(self.multi_cycles.value()) if hasattr(self, "multi_cycles") else 0,
+            bool(self.multi_resume_chk.isChecked()) if hasattr(self, "multi_resume_chk") else False,
+        )
+        self._refresh_schemes()
+        row = self._find_scheme_row(self._active_scheme.sid)
+        if row is not None:
+            motion.glow(row, theme.ACCENT)
+        self._note(i18n.t("已更新方案") + " " + self._active_scheme.name)
+
+    def _delete_scheme(self, scheme) -> None:
+        row = self._find_scheme_row(scheme.sid)
+        if row is not None:
+            motion.fade_out(row, on_done=lambda: self._finish_delete_scheme(scheme))
+            return
+        self._finish_delete_scheme(scheme)
+
+    def _finish_delete_scheme(self, scheme) -> None:
+        self.schemes.remove(scheme.sid)
+        if self._active_scheme is not None and self._active_scheme.sid == scheme.sid:
+            self._active_scheme = None
+        self._refresh_schemes()
+        self._save_config()
+
     def _on_marks_toggled(self, _on: bool) -> None:
         self._save_config()
         self._refresh_marks_overlay()
@@ -605,7 +952,7 @@ class ClickerPage(ResponsivePage):
         self._refresh_point_rows()
         self._refresh_summary()
 
-    def _refresh_point_rows(self) -> None:
+    def _refresh_point_rows(self, stagger: bool = True) -> None:
         if not hasattr(self, "points_list"):
             return
         while self.points_list.count() > 1:
@@ -620,6 +967,9 @@ class ClickerPage(ResponsivePage):
         for i, (x, y) in enumerate(self._points):
             row = PointRow(i, total, x, y, self._move_point, self._delete_point)
             self.points_list.insertWidget(self.points_list.count() - 1, row)
+            if stagger:
+                # 每行错落 40ms 依次入场：淡入 + 轻微上移落位
+                motion.pop_in(row, dy=8, delay=i * 40)
         if not self._points:
             empty = QLabel(i18n.t("还没有点位，点下方「＋ 屏幕取点」在屏幕上点选"))
             empty.setWordWrap(True)
@@ -627,11 +977,26 @@ class ClickerPage(ResponsivePage):
             self.points_list.insertWidget(0, empty)
         self.points_card.set_sub(str(total) + " " + i18n.t("个点位") + " · " + (i18n.t("先后顺序") if self._multi_mode == "sequence" else i18n.t("同时点")))
         self.points_hint.setText(i18n.t(
-            "先后顺序：每拍按 1→2→… 轮流点一个位置，可用 ↑↓ 调整顺序"
+            "先后顺序：每拍点 1 个位置，按 1→2→… 循环；循环次数 1 = 所有点各点一次，0 = 无限（可用 ↑↓ 调序）"
             if self._multi_mode == "sequence" else
-            "同时点：每个节拍把全部点位一次点出；顺序不影响点击"
+            "同时点：每拍一次点完全部点位；循环次数 1 = 点一轮，0 = 无限"
         ))
+        self._sync_repeat_row()
         self._refresh_marks_overlay()
+
+    def _sync_repeat_row(self) -> None:
+        """多点位模式下改用专属「循环次数」（轮数），停用按单点累计的「点击次数」避免混淆。"""
+        if not hasattr(self, "repeat") or not hasattr(self, "pos_seg"):
+            return
+        is_multi = self.pos_seg.index() == 2
+        if hasattr(self, "_repeat_row"):
+            self._repeat_row.setEnabled(not is_multi)
+        self.repeat.setToolTip(
+            i18n.t("多点位模式请用下方「循环次数」（0 = 无限）") if is_multi else ""
+        )
+        if getattr(self, "_repeat_hint", None) is not None:
+            zh = "多点位请用「循环次数」（0 = 无限）" if is_multi else "0次即为无限循环"
+            self._repeat_hint.setText(i18n.t(zh))
 
     def _move_point(self, idx: int, delta: int) -> None:
         j = int(idx) + int(delta)
@@ -639,19 +1004,52 @@ class ClickerPage(ResponsivePage):
             self._points[idx], self._points[j] = self._points[j], self._points[idx]
             self._point_cursor = 0
             self._save_config()
-            self._refresh_point_rows()
+            self._refresh_point_rows(stagger=False)
+
+    def _point_row_at(self, idx: int):
+        """按列表顺序取第 idx 个点位行（与 _points 顺序一致）。"""
+        if not hasattr(self, "points_list"):
+            return None
+        rows = []
+        for i in range(self.points_list.count()):
+            it = self.points_list.itemAt(i)
+            w = it.widget() if it is not None else None
+            if isinstance(w, PointRow):
+                rows.append(w)
+        return rows[idx] if 0 <= idx < len(rows) else None
 
     def _delete_point(self, idx: int) -> None:
-        if 0 <= idx < len(self._points):
-            self._points.pop(idx)
-            self._point_cursor = 0
-            self._save_config()
-            self._refresh_point_rows()
-            self._refresh_summary()
+        if getattr(self, "_deleting_point", False):
+            return  # 删除动画进行中：等这一行播完再接受下一次删除，避免索引错位
+        if not (0 <= idx < len(self._points)):
+            return
+        self._pending_delete_idx = idx
+        row = self._point_row_at(idx)
+        if row is not None:
+            self._deleting_point = True
+            motion.fade_out(row, on_done=self._finish_delete_point)
+            return
+        self._finish_delete_point()
+
+    def _finish_delete_point(self) -> None:
+        self._deleting_point = False
+        # 动画期间可能已经改过 _points（例如清空按钮），这里只在还有数据时弹出最后标记的下标
+        idx = getattr(self, "_pending_delete_idx", None)
+        if idx is not None:
+            self._pending_delete_idx = None
+            if 0 <= idx < len(self._points):
+                self._points.pop(idx)
+        self._point_cursor = 0
+        self._save_config()
+        self._refresh_point_rows(stagger=False)
+        self._refresh_summary()
 
     def _clear_multi_points(self) -> None:
         self._points = []
         self._point_cursor = 0
+        # 清空属于整体替换：取消套用高亮，避免误导「更新方案」把空点位写回去
+        self._active_scheme = None
+        self._refresh_schemes()
         self._save_config()
         self._refresh_point_rows()
         self._refresh_summary()
@@ -674,11 +1072,13 @@ class ClickerPage(ResponsivePage):
         if ok:
             self._points = [(int(x), int(y)) for x, y in picker.points]
             self._multi_mode = picker.multi_mode
+            self._active_scheme = None
             self.multi_seg.setIndex(0 if self._multi_mode == "sequence" else 1)
             self._point_cursor = 0
             self.pos_seg.setIndex(2)
             self._on_pos_mode(2)
             self._refresh_point_rows()
+            self._refresh_schemes()
             self._save_config()
 
     # -- 常驻屏幕点位圆圈标记层 ---------------------------------------------
@@ -775,6 +1175,8 @@ class ClickerPage(ResponsivePage):
         self.preset_scroll.setWidgetResizable(True)
         self.preset_scroll.setFrameShape(QFrame.NoFrame)
         self.preset_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # 空态（图标+标题+描述）需要约 96px 视口，否则内容溢出叠画到取点按钮上
+        self.preset_scroll.setMinimumHeight(96)
         self.preset_scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
 
         holder = QWidget()
@@ -931,6 +1333,7 @@ class ClickerPage(ResponsivePage):
     def _on_pos_mode(self, idx: int) -> None:
         if hasattr(self, "card_points"):
             self.card_points.setVisible(idx == 2)
+        self._sync_repeat_row()
         self._refresh_presets()
         self._refresh_summary()
         self._save_config()
@@ -980,6 +1383,7 @@ class ClickerPage(ResponsivePage):
         text = i18n.t(text)
         color = theme.DANGER if error else theme.ACCENT
         self.hint_label.setText(f'<span style="color:{color};">{text}</span>')
+        motion.flash(self.hint_label)
         if hasattr(self, "_note_timer"):
             self._note_timer.start(5000)
 
@@ -995,6 +1399,12 @@ class ClickerPage(ResponsivePage):
             self.btn_note.setText(
                 f"{i18n.t('触发')} {self._trigger.label}  ·  {estop.hotkey().label} {i18n.t('急停')}"
             )
+        if not power.can_run("clicker") and not self.engine.is_running():
+            self.hint_label.setText(
+                f'<span style="color:{theme.WARN};">'
+                f'{i18n.t(power.branch_blocked_reason("clicker"))}</span>'
+            )
+            return
         rhythm = i18n.t(RHYTHMS[self.rhythm_seg.index()][1])
         pos = i18n.t("固定坐标") if self.pos_seg.index() == 1 else i18n.t("跟随鼠标")
         if self.pos_seg.index() == 1 and self._active_preset is not None:
@@ -1014,17 +1424,20 @@ class ClickerPage(ResponsivePage):
         pts = tuple(self._points) if self.pos_seg.index() == 2 else ()
         m_resume = bool(self.multi_resume_chk.isChecked()) if hasattr(self, "multi_resume_chk") else False
         start_idx = (self._point_cursor % len(pts)) if (pts and m_resume and self._multi_mode == "sequence") else 0
+        is_multi = bool(pts)
         return ClickConfig(
             interval_ms=self.interval.ms(),
             output=self._output,
             hold_ms=self.hold.value(),
-            repeat=self.repeat.value(),
+            # 多点位模式下由专属 multi_cycles（完整轮数）控制停止，避免 repeat=1 只点第 1 个点就停
+            repeat=0 if is_multi else self.repeat.value(),
             delay_ms=self.delay.value(),
             jitter=self.jitter.value(),
             rhythm=RHYTHMS[self.rhythm_seg.index()][0],
             fixed_pos=fixed,
             points=pts,
             multi_mode=self._multi_mode,
+            multi_cycles=(self.multi_cycles.value() if is_multi and hasattr(self, "multi_cycles") else 0),
             multi_resume=m_resume,
             start_point_idx=start_idx,
         )
@@ -1035,8 +1448,8 @@ class ClickerPage(ResponsivePage):
     def start(self) -> None:
         if self.engine.is_running():
             return
-        if not power.on():
-            self._note(power.blocked_reason(), error=True)
+        if not power.can_run("clicker"):
+            self._note(power.branch_blocked_reason("clicker"), error=True)
             return
         if self.pos_seg.index() == 1 and self._active_preset is None:
             self._set_presets_sub("⚠ 固定坐标还没选坐标，先取点或套用一个", "warn")
@@ -1089,7 +1502,7 @@ class ClickerPage(ResponsivePage):
     def emergency_stop(self) -> None:
         was_running = self.engine.is_running()
         self.engine.stop()
-        self.watcher.set_trigger_enabled(True)
+        self.watcher.set_trigger_enabled(power.branch_on("clicker"))
         self.watcher.set_enabled(True)
         if was_running:
             # 空闲时按 Esc 不该把「已就绪」改成「已停止」。
@@ -1098,6 +1511,7 @@ class ClickerPage(ResponsivePage):
             self._estop = True
             self._set_state("已停止", False)
             self.card_left.set_sub(i18n.t("已停止"))
+        self._sync_branch_ui()
 
     def shutdown(self) -> None:
         """重建界面前必须摘掉全局监听，否则会留下野线程。"""
@@ -1138,7 +1552,7 @@ class ClickerPage(ResponsivePage):
             self.btn_start.setProperty("variant", variant)
             self.btn_start.style().unpolish(self.btn_start)
             self.btn_start.style().polish(self.btn_start)
-        self.btn_start.setEnabled(True)
+        self.btn_start.setEnabled(running or power.branch_on("clicker"))
         self.card_left.set_sub(i18n.t("运行中" if running else "未运行"))
 
     def _on_engine_started(self) -> None:
@@ -1153,7 +1567,9 @@ class ClickerPage(ResponsivePage):
             self._set_state("已停止", False)
         else:
             self._set_state("已就绪", False)
-        self.watcher.set_trigger_enabled(True)
+        self.watcher.set_trigger_enabled(power.branch_on("clicker"))
+        self._sync_branch_ui()
+        self._refresh_summary()
         self._point_cursor = int(getattr(self.engine, "last_point_idx", self._point_cursor) or 0)
         self._save_config()
         self._refresh_marks_overlay()
@@ -1174,6 +1590,9 @@ class ClickerPage(ResponsivePage):
     # 触发
     # ------------------------------------------------------------------
     def _on_trigger_pressed(self) -> None:
+        if not power.can_run("clicker"):
+            # 支路或总开关关闭：触发键静默忽略，绝不误触
+            return
         if self._hold_mode == "toggle":
             self.toggle()
         else:

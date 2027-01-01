@@ -45,12 +45,17 @@
     h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('壁纸层')) + '</span><button class="link-btn" type="button" data-act="pickWallpaper">' + UI.esc(t('选择图片')) + '</button></div>' +
       '<div class="field-row"><input class="range" type="range" min="0" max="60" step="2" data-bind="settings.wallpaperOpacity" data-kind="int" value="' + (st.wallpaperOpacity || 18) + '"><span class="row-val" style="flex:none">' + (st.wallpaperOpacity || 18) + '%</span></div>' +
       '<button class="link-btn" type="button" data-act="clearWallpaper" style="margin-top:8px">' + UI.esc(t('关闭壁纸层')) + '</button></div>';
+    h += sw('setAnimations', '界面动效', '弹窗弹出收回、下拉关闭手势、按钮回弹与卡片入场', st.animations !== false, 'toggleAnimations');
     h += '</section>';
     // 运行
     h += '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + UI.icon('bolt') + UI.esc(t('运行')) + '</h2></div>';
-    h += sw('setPower', '总开关', '关闭后连点、录制、回放都无法开始', st.power, 'togglePower');
+    h += sw('setPower', '总开关', '关闭后连点、录制、回放都无法开始，正在运行的立即停下', st.power, 'togglePower');
     h += rowBind('总开关热键', '关掉时也能用它打开', 'settings.powerHotkey');
     h += rowBind('急停键', '按下立即停止全部任务', 'settings.estopHotkey');
+    h += '<div class="field branch-group-head"><div class="field-label" style="margin:0"><span>' + UI.esc(t('支路开关（并联）')) + '</span><span class="val" id="setBranchSummary"></span></div><p class="field-hint">' + UI.esc(t('总开关是总闸，支路像并联电路各自独立：只想用哪一个就只开哪一个，避免其它键位误触。支路关闭后热键不触发、按钮置灰。')) + '</p></div>';
+    h += sw('setBrClicker', '连点支路', '控制连点器启停、连点触发键与小窗连点', HX.branchOn('clicker'), 'toggleBranch', 'data-branch="clicker"');
+    h += sw('setBrMacro', '宏支路', '控制宏录制、当前宏回放与对应热键', HX.branchOn('macro'), 'toggleBranch', 'data-branch="macro"');
+    h += sw('setBrScripts', '脚本支路', '控制脚本库回放与每条脚本的独立热键', HX.branchOn('scripts'), 'toggleBranch', 'data-branch="scripts"');
     h += sw('setUnified', '统一触发', '一个开始键同时管连点与宏回放', st.unifiedEnabled, 'toggleUnified');
     h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('统一触发范围')) + '</span></div><div class="seg" id="setUnifiedScope"><button type="button" data-act="setUnifiedScope" data-v="all">' + UI.esc(t('全部')) + '</button><button type="button" data-act="setUnifiedScope" data-v="clicker">' + UI.esc(t('连点器')) + '</button><button type="button" data-act="setUnifiedScope" data-v="macro">' + UI.esc(t('宏回放')) + '</button></div></div>';
     h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('统一触发方式')) + '</span></div><div class="seg" id="setUnifiedMode"><button type="button" data-act="setUnifiedMode" data-v="toggle">' + UI.esc(t('按一下切换')) + '</button><button type="button" data-act="setUnifiedMode" data-v="hold">' + UI.esc(t('按住才执行')) + '</button></div></div>';
@@ -112,6 +117,9 @@
     var st = S().settings, env = UI.detectEnv();
     var set = function (id, on) { var e = UI.$(id); if (e) e.setAttribute('aria-checked', on ? 'true' : 'false'); };
     set('#setPower', st.power); set('#setUnified', st.unifiedEnabled); set('#setAllowConflicts', st.allowConflicts);
+    set('#setBrClicker', HX.branchOn('clicker')); set('#setBrMacro', HX.branchOn('macro')); set('#setBrScripts', HX.branchOn('scripts'));
+    set('#setAnimations', st.animations !== false);
+    var bs = UI.$('#setBranchSummary'); if (bs) bs.textContent = (!HX.branchOn('clicker') || !HX.branchOn('macro') || !HX.branchOn('scripts')) ? t('部分支路已关闭') : t('支路全部开启');
     set('#setSound', st.sound); set('#setHaptics', st.haptics); set('#setKeepAwake', st.keepAwake); set('#setPointMarks', st.showPointMarks !== false);
     set('#setFloatBall', st.floatingBall !== false); set('#setBall', isNative() && global.HX.native.isBallEnabled());
     var fm = st.floatModules || {};
@@ -156,7 +164,8 @@
   actions.clearAccent = function () { S().settings.customAccent = ''; HX.save(); HX.applySettings(); renderView(); };
   actions.setLang = function (el) { var l = el.getAttribute('data-lang'); if (l !== (S().settings.lang || 'zh')) HX.setLang(l); };
   actions.togglePower = function () { HX.togglePower(); sync(); };
-  actions.toggleUnified = function () { S().settings.unifiedEnabled = !S().settings.unifiedEnabled; HX.save(); sync(); };
+  actions.toggleUnified = function () { HX.setBranch('unified', !S().settings.unifiedEnabled); sync(); };
+  actions.toggleAnimations = function () { S().settings.animations = S().settings.animations === false; HX.save(); HX.applySettings(); sync(); };
   actions.toggleAllowConflicts = function () { S().settings.allowConflicts = !S().settings.allowConflicts; HX.save(); sync(); };
   actions.toggleSound = function () { S().settings.sound = !S().settings.sound; HX.save(); HX.sound('ok'); sync(); };
   actions.toggleHaptic = function () { S().settings.haptics = !S().settings.haptics; HX.save(); HX.haptic(10); sync(); };

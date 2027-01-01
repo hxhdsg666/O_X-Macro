@@ -22,7 +22,8 @@
     if (isNative()) h += '<section class="panel"><div class="panel-body"><p class="note">' + UI.esc(t('原生模式：录制使用全屏悬浮层，回放通过无障碍服务在任意应用上执行')) + '</p></div></section>';
     h += '<div class="page-grid"><div class="col">';
     // 主控
-    h += '<section class="panel"><div class="state-line"><span class="led" id="mcLed"></span><span class="state" id="mcState"></span><span class="detail" id="mcDetail"></span></div>';
+    h += '<section class="panel">' + HX.branchStripHtml('macro');
+    h += '<div class="state-line"><span class="led" id="mcLed"></span><span class="state" id="mcState"></span><span class="detail" id="mcDetail"></span></div>';
     h += '<div class="hero-actions"><button class="btn btn-primary btn-lg btn-block" id="mcMain" type="button" data-act="macroMain"></button>' +
       '<button class="icon-btn" id="mcSub" type="button" data-act="macroSub" style="display:none"></button></div>';
     h += '<div class="panel-foot"><p class="note" id="mcHint"></p></div></section>';
@@ -30,7 +31,7 @@
     h += '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + UI.icon('layers') + UI.esc(t('当前脚本')) + '</h2><button class="link-btn" type="button" data-act="pickScript">' + UI.esc(t('选择脚本')) + '</button></div>';
     h += '<div class="panel-body"><div class="cur-script"><div class="cur-script-main"><div id="mcScriptName" style="font-size:16px;font-weight:700"></div><div id="mcScriptMeta" class="note" style="margin-top:4px"></div></div><button class="btn btn-sm" id="mcSaveDraft" type="button" data-act="saveDraft" style="display:none">' + UI.esc(t('保存')) + '</button></div>';
     h += '<button class="btn btn-block" id="mcPlay" type="button" data-act="macroPlay" style="margin-top:12px"></button>';
-    h += '<div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" type="button" data-act="macroPlayOrigin">' + UI.esc(t('去原页面回放')) + '</button><button class="btn btn-sm" id="mcCont" type="button" data-act="macroResumeLast">' + UI.esc(t('接着上次')) + '</button></div>';
+    h += '<div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" id="mcPlayOrigin" type="button" data-act="macroPlayOrigin">' + UI.esc(t('去原页面回放')) + '</button><button class="btn btn-sm" id="mcCont" type="button" data-act="macroResumeLast">' + UI.esc(t('接着上次')) + '</button></div>';
     h += '<button class="btn btn-block btn-ghost" id="mcHoldBtn" type="button" style="margin-top:8px">' + UI.esc(t('按住接着放（松手停在断点）')) + '</button>';
     h += '<p class="note" style="margin-top:8px">' + UI.esc(t('和电脑端一样：按住播放，松手停在断点，再按住从上次的动作接着放；点「接着上次」可直接续接上次急停/暂停的位置')) + '</p></div></section>';
     // 事件流
@@ -118,15 +119,33 @@
       mainIcon = 'record'; mainText = t('开始录制'); mainCls = 'btn-primary';
       hint = t(ed.events.length ? '已选好脚本，调好参数后点「开始回放」' : '点「开始录制」，或先从脚本库选一个脚本');
     }
-    if (UI.$('#mcState')) UI.$('#mcState').textContent = status;
+    var brOk = HX.canRun('macro');
+    if (!rec.active && !pb.active && !brOk) {
+      status = !S().settings.power ? t('总开关已关') : t('支路已关闭');
+      mainIcon = 'record'; mainText = status; mainCls = 'btn-primary';
+      hint = HX.branchBlockedReason('macro');
+    } else if (pb.active && pb.paused && !HX.canRun(pb.branch || 'macro')) {
+      mainText = t('支路已关闭'); mainCls = 'btn-primary';
+    }
+    if (UI.$('#mcState')) UI.flashText(UI.$('#mcState'), status);
     if (UI.$('#mcDetail')) UI.$('#mcDetail').textContent = meta;
-    var main = UI.$('#mcMain'); if (main) { main.className = 'btn btn-lg btn-block ' + mainCls; main.innerHTML = UI.icon(mainIcon) + '<span>' + UI.esc(mainText) + '</span>'; }
+    var main = UI.$('#mcMain');
+    if (main) {
+      main.className = 'btn btn-lg btn-block ' + mainCls; main.disabled = !rec.active && !pb.active && !brOk; main.innerHTML = UI.icon(mainIcon) + '<span>' + UI.esc(mainText) + '</span>';
+      // 运行状态翻转（空闲→录制 / 回放→停止 等）时主按钮弹一下
+      var stKey = rec.active ? 'r' : (pb.active ? (pb.paused ? 'p' : 'b') : 'i');
+      if (r._lastMainState !== undefined && r._lastMainState !== stKey) UI.pop(main, 'state-pop');
+      r._lastMainState = stKey;
+    }
     var sub = UI.$('#mcSub'); if (sub) { sub.style.display = subShow ? '' : 'none'; sub.innerHTML = UI.icon(subIcon); sub.setAttribute('aria-label', subLabel); }
     if (UI.$('#mcHint')) UI.$('#mcHint').textContent = hint;
     if (UI.$('#mcScriptName')) UI.$('#mcScriptName').textContent = ed.events.length || ed.name ? (ed.name || t('未保存的录制')) : t('未选择脚本');
     var sm = UI.$('#mcScriptMeta'); if (sm) sm.innerHTML = ed.events.length ? UI.esc(t('{0} 条事件 · 时长 {1}', ed.events.length, E.formatDuration(ed.duration))) + ' · <span class="tag">' + UI.esc(ed.savedId ? t('已保存') : t('未保存')) + '</span>' : UI.esc(t('从脚本库挑一个，或先录一段'));
     var sd = UI.$('#mcSaveDraft'); if (sd) sd.style.display = (!rec.active && ed.events.length && !ed.savedId) ? '' : 'none';
-    var pl = UI.$('#mcPlay'); if (pl) { pl.className = 'btn btn-block ' + (pb.active ? 'btn-danger' : 'btn-primary'); pl.disabled = !pb.active && !ed.events.length; pl.innerHTML = UI.icon(pb.active ? 'stop' : 'play') + '<span>' + UI.esc(pb.active ? t('停止回放') : t('开始回放')) + '</span>'; }
+    var pl = UI.$('#mcPlay'); if (pl) { pl.className = 'btn btn-block ' + (pb.active ? 'btn-danger' : 'btn-primary'); pl.disabled = !pb.active && (!ed.events.length || !brOk); pl.innerHTML = UI.icon(pb.active ? 'stop' : 'play') + '<span>' + UI.esc(pb.active ? t('停止回放') : (!brOk ? status : t('开始回放'))) + '</span>'; }
+    var originBtn = UI.$('#mcPlayOrigin'); if (originBtn) originBtn.disabled = !pb.active && !brOk;
+    var holdBtn = UI.$('#mcHoldBtn'); if (holdBtn) holdBtn.disabled = !brOk;
+    HX.syncBranchStrip('macro');
     var set = function (id, on) { var e = UI.$(id); if (e) e.setAttribute('aria-checked', on ? 'true' : 'false'); };
     set('#mcRecTaps', m.recordTaps); set('#mcRecLong', m.recordLong); set('#mcRecSwipes', m.recordSwipes);
     set('#mcLoopForever', m.loopForever); set('#mcTrimStart', m.trimStart); set('#mcReanchor', m.reanchor); set('#mcBackground', m.background); set('#mcTapUi', !!m.tapUi); set('#mcReturnApp', m.returnToApp !== false);

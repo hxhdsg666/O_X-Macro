@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .. import config, i18n, icons, theme
+from .. import config, i18n, icons, motion, theme
 from ..core import (estop, feedback, hotkeys, macros, playback, power, qtguard,
                     target_exec, unified)
 from ..core.appinfo import (
@@ -33,6 +33,7 @@ from ..core.recorder import BindWatcher, Player, RecordOptions, Recorder
 from ..core.winput import WindowInfo, foreground_window, resolve_target, window_alive
 from ..dialogs import Toast, WindowPicker
 from ..overlay import RecordHud
+from ..power_switch import BranchSwitchBar
 from ..widgets import (
     Block, Card, NumberBox, ProgressLine, Segmented, SliderRow, Stat,
     ToggleChips, hline, icon_badge,
@@ -180,6 +181,7 @@ class MacroPage(ResponsivePage):
         self._pausing = False     # 正在切到暂停态，忽略这次 stopped
         self._resuming = False    # 这次启动是断点续接
         self._last_opts: dict = {}  # 定格参数，续接时原样复用
+        self._watchers_suspended = False  # 键位捕获期间挂起监听，恢复时不覆盖支路开关
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -230,11 +232,50 @@ class MacroPage(ResponsivePage):
         self._sync_ui()
         self._refresh_hint()
         power.changed_signal().connect(self._on_power_changed_hint)
+        power.branch_signal().connect(self._on_branch_changed)
+        self._sync_branch_ui()
 
     def _on_power_changed_hint(self, on: bool) -> None:
-        if on:
+        if not on and self._state != "idle":
+            self.stop_all()
+        self._hint_timer.stop()
+        self._sync_branch_ui()
+        self._refresh_hint()
+
+    def _on_branch_changed(self, part: str, on: bool) -> None:
+        active_branch = getattr(self, "_active_play_branch", "macro")
+        if part == "macro":
+            if not on:
+                if self._state in ("recording", "armed"):
+                    self.stop_all()
+                elif self._state in ("playing", "paused") and active_branch == "macro":
+                    self.stop_all()
             self._hint_timer.stop()
+            self._sync_branch_ui()
             self._refresh_hint()
+        elif part == "scripts":
+            if not on and self._state in ("playing", "paused") and active_branch == "scripts":
+                self.stop_all()
+            self._sync_macro_watcher()
+            self._sync_ui()
+
+    def _on_macro_branch_bar(self, on: bool) -> None:
+        power.set_branch_on("macro", on)
+
+    def _sync_branch_ui(self) -> None:
+        if hasattr(self, "branch_bar"):
+            self.branch_bar.set_on(power.branch_on("macro"), emit=False)
+            self.branch_bar.set_master_on(power.on())
+        if hasattr(self, "btn_record"):
+            self._sync_ui()
+        self._sync_macro_watcher()
+
+    def _sync_macro_watcher(self) -> None:
+        self.macro_watcher.set_enabled(
+            (not getattr(self, "_watchers_suspended", False))
+            and self._state == "idle"
+            and power.branch_on("scripts")
+        )
 
     # ==================================================================
     # 左栏：录制
@@ -299,11 +340,17 @@ class MacroPage(ResponsivePage):
         acts.setSpacing(6)
         acts.addStretch(1)
 
+        self.branch_bar = BranchSwitchBar(
+            "macro", "宏支路",
+            "宏支路：关闭后录制键、回放键与宏页开始不响应，防止键位误触")
+        self.branch_bar.toggled.connect(self._on_macro_branch_bar)
+        acts.addWidget(self.branch_bar)
+
         self.btn_record = QPushButton("开始录制")
         self.btn_record.setProperty("variant", "primary")
         self.btn_record.setCursor(Qt.PointingHandCursor)
         self.btn_record.setFixedHeight(40)
-        self.btn_record.setMinimumWidth(172)   # 不锁死最大宽，英文 Start Recording 完整显示
+        self.btn_record.setMinimumWidth(186)   # 不锁死最大宽，英文 Start Recording 完整显示
         self.btn_record.clicked.connect(self._on_primary_action)
         self.btn_note = QLabel("")
         self.btn_note.setAlignment(Qt.AlignCenter)
@@ -1198,12 +1245,14 @@ class MacroPage(ResponsivePage):
             self._toast_msg(f"按一下 {self.play_bind.bind().label} 开始，再按一下停止")
 
     def _suspend_watchers(self) -> None:
+        self._watchers_suspended = True
         self.watcher.set_enabled(False)
         self.macro_watcher.set_enabled(False)
 
     def _resume_watchers(self) -> None:
+        self._watchers_suspended = False
         self.watcher.set_enabled(True)
-        self.macro_watcher.set_enabled(self._state == "idle")
+        self._sync_macro_watcher()
 
     def reserved_tokens(self) -> set[str]:
         """已经被录制/回放/停止/统一触发/连点器占用的键，脚本热键要让位。"""
@@ -1263,10 +1312,14 @@ class MacroPage(ResponsivePage):
             self._started_outside = False
 
     def _on_hotkey(self, name: str) -> None:
-        # 总开关关掉时，录制/回放键一个都不响应；停止键永远放行
-        if name in ("record", "play") and not power.on():
-            self._toast_msg(power.blocked_reason(), "error")
-            return
+        # 总开关或宏支路关掉时，录制/回放键都不启动；停止键永远放行。
+        # 支路关闭多为「怕误触」，热键命中时静默忽略，不弹 toast 刷屏。
+        if name in ("record", "play"):
+            if not power.on():
+                self._toast_msg(power.blocked_reason(), "error")
+                return
+            if not power.branch_on("macro"):
+                return
         if name in ("record", "play"):
             self._remember_hotkey_origin()
         if name == "record":
@@ -1302,8 +1355,8 @@ class MacroPage(ResponsivePage):
                 self.stop_all()
 
     def _on_macro_hotkey(self, name: str) -> None:
-        if not power.on():
-            self._toast_msg(power.blocked_reason(), "error")
+        # 脚本独立热键归「脚本支路」管，不受「宏支路」开关影响
+        if not power.can_run("scripts"):
             return
         if self._state != "idle":
             return
@@ -1314,7 +1367,7 @@ class MacroPage(ResponsivePage):
         self.set_macro(macro)
         self._toast_msg(f"回放 · {macro.name}")
         # 单宏热键优先按这条宏自己绑定的目标窗口执行（微信宏去微信、QQ 宏去 QQ）
-        self.play(prefer_macro_target=True)
+        self.play(prefer_macro_target=True, _branch="scripts")
 
     # ==================================================================
     # 状态与文案
@@ -1329,6 +1382,8 @@ class MacroPage(ResponsivePage):
             f"background:{theme.DANGER if color == theme.DANGER else theme.ACCENT};"
             "border-radius:2px; border:none;"
         )
+        # 录制中：状态灯循环呼吸提醒；其余状态恢复静止
+        motion.breathing(self.state_led, color == theme.DANGER, minimum=0.3, period=1300)
 
     def _set_hint(self, text: str, error: bool = False, accent: bool = False) -> None:
         text = i18n.t(text)
@@ -1344,6 +1399,13 @@ class MacroPage(ResponsivePage):
         rec = self.rec_bind.bind().label
         play = self.play_bind.bind().label
         stop = self.stop_bind.bind().label
+        if self._state == "idle" and not power.can_run("macro"):
+            self._hint_timer.stop()
+            color = theme.WARN
+            self.hint_label.setText(
+                f'<span style="color:{color};">'
+                f'{i18n.t(power.branch_blocked_reason("macro"))}</span>')
+            return
         if self._state == "idle":
             if not self._target_chosen:
                 self._set_hint(f"点「开始录制」先选目标窗口，选好后按 <b>{rec}</b> 才开始抓取")
@@ -1387,21 +1449,26 @@ class MacroPage(ResponsivePage):
             self.btn_record.setProperty("variant", variant)
             self.btn_record.style().unpolish(self.btn_record)
             self.btn_record.style().polish(self.btn_record)
-        self.btn_record.setEnabled(True)
+        macro_ok = power.branch_on("macro")
+        play_branch_ok = power.branch_on(getattr(self, "_active_play_branch", "macro"))
+        self.btn_record.setEnabled(macro_ok or s != "idle")
         if hasattr(self, "btn_note") and hasattr(self, "rec_bind"):
             self.btn_note.setText(f"{i18n.t('录制')} {self.rec_bind.bind().label}")
-        self.btn_play.setEnabled(s in ("playing", "paused") or
-                                 (s == "idle" and self._macro is not None))
+        self.btn_play.setEnabled(
+            s == "playing" or (s == "paused" and play_branch_ok)
+            or (s == "idle" and self._macro is not None and macro_ok))
         if s == "playing":
             self.btn_play.setText(i18n.t("停止回放"))
         elif s == "paused":
             self.btn_play.setText(i18n.t("接着回放"))
+        elif not macro_ok:
+            self.btn_play.setText(i18n.t("支路已关闭"))
         elif self._macro is None:
             self.btn_play.setText(i18n.t("先选一个脚本"))   # 禁用态也把原因写清楚
         else:
             self.btn_play.setText(i18n.t("开始回放"))
-        # 录制 / 回放期间屏蔽脚本热键，避免自己触发自己
-        self.macro_watcher.set_enabled(s == "idle")
+        # 录制 / 回放期间屏蔽脚本热键，避免自己触发自己；脚本支路关闭时也保持关闭
+        self._sync_macro_watcher()
 
     def _on_primary_action(self) -> None:
         """主控键按当前状态执行唯一动作：空闲开始流程，其余一律停止/取消。"""
@@ -1486,9 +1553,10 @@ class MacroPage(ResponsivePage):
     def toggle_record(self) -> None:
         if self._picking:
             return
-        if self._state != "recording" and not power.on():
-            self._set_hint(power.blocked_reason(), error=True)
-            self._toast_msg(power.blocked_reason(), "error")
+        if self._state != "recording" and not power.can_run("macro"):
+            reason = power.branch_blocked_reason("macro")
+            self._set_hint(reason, error=True)
+            self._toast_msg(reason, "error")
             self._sync_ui()
             return
         if self._state == "recording":
@@ -1716,12 +1784,13 @@ class MacroPage(ResponsivePage):
         return target_exec.resolve_play_spec(
             macro_target, prefer_macro_target=prefer_macro_target)
 
-    def play(self, prefer_macro_target: bool = False) -> None:
+    def play(self, prefer_macro_target: bool = False, _branch: str = "macro") -> None:
         if self._state == "playing":
             return
-        if not power.on():
-            self._set_hint(power.blocked_reason(), error=True)
-            self._toast_msg(power.blocked_reason(), "error")
+        if not power.can_run(_branch):
+            reason = power.branch_blocked_reason(_branch)
+            self._set_hint(reason, error=True)
+            self._toast_msg(reason, "error")
             self._sync_ui()
             return
         if self._state == "paused":
@@ -1750,6 +1819,7 @@ class MacroPage(ResponsivePage):
         self._active_spec = self._resolve_play_spec(prefer_macro_target)
 
         self._state = "playing"
+        self._active_play_branch = _branch
         self._sync_ui()
         self._set_state_text("回放中", theme.ACCENT)
         self._refresh_hint()
@@ -1875,6 +1945,12 @@ class MacroPage(ResponsivePage):
 
     def resume_play(self) -> None:
         """再按：从上次停下的那条事件继续，速度和目标都沿用。"""
+        if not power.can_run("macro"):
+            reason = power.branch_blocked_reason("macro")
+            self._set_hint(reason, error=True)
+            self._toast_msg(reason, "error")
+            self._sync_ui()
+            return
         if self._state != "paused" or not self.player.has_checkpoint():
             # 断点没了（比如中途换过脚本、或在结尾松手）：退回普通播放，
             # 但先把 paused 状态清掉，别让 play() 又走回 resume_play。
@@ -2231,8 +2307,8 @@ class MacroPage(ResponsivePage):
 
     def soft_start(self) -> None:
         """统一触发按下调用：暂停态就续接，否则从头播。"""
-        if not power.on():
-            self._toast_msg(power.blocked_reason(), "error")
+        if not power.can_run("macro"):
+            self._toast_msg(power.branch_blocked_reason("macro"), "error")
             return
         self._remember_hotkey_origin()
         if self._state == "paused":

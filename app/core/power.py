@@ -19,6 +19,7 @@ from .keys import KeyBind
 
 class _PowerBus(QObject):
     changed = Signal(bool)
+    branch_changed = Signal(str, bool)
 
 
 _BUS = _PowerBus()
@@ -27,6 +28,88 @@ _BUS = _PowerBus()
 def changed_signal():
     """总开关状态变化信号（参数为最新开关状态 bool）。"""
     return _BUS.changed
+
+
+def branch_signal():
+    """支路开关变化信号（参数为支路 key 与最新状态 bool）。"""
+    return _BUS.branch_changed
+
+
+# 并联支路：总开关是干路总闸，各支路独立并联。
+# clicker / macro / scripts 存在 config["power"]["branches"] 下（默认全开，
+# 老用户升级后热键行为不变）；unified 直接代理 unified.enabled()，不存两份状态。
+BRANCHES = ("clicker", "macro", "scripts", "unified")
+BRANCH_LABELS = {
+    "clicker": "连点支路",
+    "macro": "宏支路",
+    "scripts": "脚本支路",
+    "unified": "统一触发",
+}
+
+
+def _as_bool(value, default: bool = True) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() not in ("0", "false", "off", "no", "")
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
+def branch_on(part: str) -> bool:
+    """某条支路自己的开关是否合上（不看总开关）。"""
+    if part == "unified":
+        from . import unified
+        return unified.enabled()
+    sec = config.get(_HOTKEY_SECTION, None)
+    branches = sec.get("branches") if isinstance(sec, dict) else None
+    raw = branches.get(part) if isinstance(branches, dict) else None
+    return _as_bool(raw, True) if part in BRANCH_LABELS else True
+
+
+def set_branch_on(part: str, value: bool) -> bool:
+    """写入支路开关并在变化时发 branch_changed；返回最终状态。"""
+    if part not in BRANCH_LABELS:
+        return True
+    state = bool(value)
+    before = branch_on(part)
+    if part == "unified":
+        from . import unified
+        unified.put("enabled", state)
+    else:
+        sec = dict(config.get(_HOTKEY_SECTION, {}) or {})
+        branches = dict(sec.get("branches") or {}) if isinstance(sec.get("branches"), dict) else {}
+        branches[part] = state
+        sec["branches"] = branches
+        try:
+            config.put(_HOTKEY_SECTION, sec)
+        except Exception:
+            pass
+    if state != before:
+        notify_branch_changed(part)
+    return state
+
+
+def notify_branch_changed(part: str) -> None:
+    """外部直接改了配置（如设置页 unified.put）后，广播一次支路新状态。"""
+    try:
+        _BUS.branch_changed.emit(str(part), branch_on(part))
+    except RuntimeError:
+        pass
+
+
+def can_run(part: str) -> bool:
+    """并联导通条件：总开关开着，且该支路开关也开着。"""
+    return on() and branch_on(part)
+
+
+def branch_blocked_reason(part: str) -> str:
+    """被总开关或支路开关拦住时给用户看的一句话（跟随界面语言）。"""
+    from .. import i18n
+    if not on():
+        return blocked_reason()
+    label = i18n.t(BRANCH_LABELS.get(part, part))
+    suffix = "off · turn on its branch switch to start" if i18n.is_en() else "已关闭 · 打开支路开关后再开始"
+    return f"{label} {suffix}" if i18n.is_en() else f"{label}{suffix}"
 
 _KEY = "power_on"
 # 总开关热键默认 F5：F6 连点器 / F7 统一触发 / F8 录制 / F9 回放 / Esc 急停

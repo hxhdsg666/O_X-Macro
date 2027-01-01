@@ -39,6 +39,7 @@
     screenSize: function () { return parse(call('screenSize'), null) || { w: global.innerWidth, h: global.innerHeight, density: 1 }; },
     startRecord: function () { call('startRecord'); },
     stopRecord: function (save) { call('stopRecord', !!save); },
+    stopRecordSilent: function (save) { if (!bridge || typeof bridge.stopRecordSilent !== 'function') return false; call('stopRecordSilent', !!save); return true; },
     setPlaybackScript: function (cfg) { call('setPlaybackScript', JSON.stringify(cfg)); },
     startPlayback: function (cfg) { call('startPlayback', JSON.stringify(cfg)); },
     pausePlayback: function () { call('pausePlayback'); },

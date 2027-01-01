@@ -10,8 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import (
-    Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
-    QVariantAnimation, Signal,
+    Property, QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, QSize,
+    Qt, QTimer, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QSlider, QVBoxLayout, QWidget,
 )
 
-from . import icons, theme
+from . import icons, i18n, motion, theme
 
 # 颜色一律在绘制时从 theme 取，绝不缓存 —— 否则切主题后不会变。
 
@@ -405,7 +405,7 @@ class NavItem(QWidget):
 # 自绘开关
 # ----------------------------------------------------------------------------
 class Switch(QWidget):
-    """38x20 的胶囊拨动开关：短行程 120ms 定位，青柠表示接通。"""
+    """38x20 的胶囊拨动开关：短行程 160ms 定位，青柠表示接通。"""
 
     toggled = Signal(bool)
 
@@ -416,7 +416,7 @@ class Switch(QWidget):
         self._checked = checked
         self._knob = 1.0 if checked else 0.0
         self._anim = QPropertyAnimation(self, b"knob", self)
-        self._anim.setDuration(120)
+        self._anim.setDuration(160)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
     # --- 供动画使用的 Qt 属性 ---
@@ -437,7 +437,7 @@ class Switch(QWidget):
             return
         self._checked = on
         target = 1.0 if on else 0.0
-        if animate:
+        if animate and self.isVisible() and motion.enabled():
             self._anim.stop()
             self._anim.setStartValue(self._knob)
             self._anim.setEndValue(target)
@@ -526,7 +526,7 @@ class NumberBox(QFrame):
         self._unit_label = QLabel("")
         self._unit_label.setObjectName("NumUnit")
         self._unit_label.setAlignment(Qt.AlignCenter)
-        self._unit_label.setFixedWidth(26)
+        self._unit_label.setMinimumWidth(26)
 
         h.addWidget(self._minus)
         h.addWidget(self._edit, 1)
@@ -561,7 +561,7 @@ class NumberBox(QFrame):
 
     def setUnit(self, unit: str) -> None:
         self._unit = unit
-        self._unit_label.setText(unit)
+        self._unit_label.setText(i18n.t(unit))
 
     def configure(self, minimum: float, maximum: float, step: float,
                   decimals: int, unit: str) -> None:
@@ -575,7 +575,7 @@ class NumberBox(QFrame):
 
     def showEvent(self, e):
         super().showEvent(e)
-        self._unit_label.setText(self._unit)
+        self._unit_label.setText(i18n.t(self._unit))
 
 
 class ToggleChips(QWidget):
@@ -686,6 +686,15 @@ class Segmented(QFrame):
             self._buttons.append(b)
             h.addWidget(b, 1)
         self._group.idClicked.connect(self.changed.emit)
+
+        # 分段滑块：选中指示块垫在按钮下面，切换时 170ms 滑过去
+        self._slider = QFrame(self)
+        self._slider.setObjectName("SegSlider")
+        self._slider.setAttribute(Qt.WA_StyledBackground, True)
+        self._slider.lower()
+        self._slider_anim: QPropertyAnimation | None = None
+        self._group.idToggled.connect(lambda *_: self._place_slider(True))
+        QTimer.singleShot(0, lambda: self._place_slider(False))
         self._fit_font()
 
     # -- 尺寸测量 --------------------------------------------------------
@@ -751,6 +760,39 @@ class Segmented(QFrame):
     def resizeEvent(self, event) -> None:     # noqa: N802 - Qt 命名
         super().resizeEvent(event)
         self._fit_font()
+        self._place_slider(False)
+
+    # -- 滑块 --------------------------------------------------------------
+    def _place_slider(self, animate: bool) -> None:
+        """把选中指示块对齐到当前选中按钮；切换时滑过去，布局变化时直接落位。"""
+        if not self._buttons:
+            return
+        idx = self._group.checkedId()
+        if not (0 <= idx < len(self._buttons)):
+            return
+        geo = self._buttons[idx].geometry()
+        if geo.width() <= 0 or geo.height() <= 0:
+            return
+        old = self._slider_anim
+        if old is not None:
+            old.stop()
+            self._slider_anim = None
+        if not animate or not motion.enabled():
+            self._slider.setGeometry(QRect(geo))
+            return
+        anim = QPropertyAnimation(self._slider, b"geometry", self._slider)
+        anim.setDuration(170)
+        anim.setStartValue(QRect(self._slider.geometry()))
+        anim.setEndValue(QRect(geo))
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        def _done(a=anim):
+            if self._slider_anim is a:
+                self._slider_anim = None
+
+        anim.finished.connect(_done)
+        self._slider_anim = anim
+        anim.start()
 
     def index(self) -> int:
         return self._group.checkedId()

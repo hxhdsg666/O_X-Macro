@@ -69,14 +69,25 @@
     if (!silent) UI.toast(t('已急停全部任务'), 'err');
     HX.sync();
   };
-  HX.unifiedTrigger = function () {
-    if (!HX.requirePower()) return;
+  HX.unifiedTrigger = function (opts) {
+    opts = opts || {};
+    if (!S.settings.unifiedEnabled && opts.fromHotkey) return;
+    if (!S.settings.power) { if (!opts.silent) HX.requirePower(); return; }
     var scope = S.settings.unifiedScope || 'all';
     var running = (scope !== 'macro' && R.clicker.running) || (scope !== 'clicker' && R.pb.active);
-    if (running) { HX.estop(true); return; }
+    if (running) {
+      if (R.clicker.running) HX.stopClicker();
+      if (R.pb.active) HX.stopPlayback();
+      return;
+    }
+    var canCk = (scope !== 'macro') && HX.canRun('clicker');
+    var canPb = (scope !== 'clicker') && HX.canRun('macro');
+    if (scope === 'macro' && !canPb) { if (!opts.silent) HX.requireBranch('macro'); return; }
+    if (scope === 'clicker' && !canCk) { if (!opts.silent) HX.requireBranch('clicker'); return; }
+    if (!canCk && !canPb) { if (!opts.silent) UI.toast(t('连点与宏支路均已关闭，统一触发没有可执行的分支'), 'err'); return; }
     if (scope === 'macro') { var s = HX.editorScript(); if (s.events.length) HX.startPlayback(s, 'macro'); else UI.toast(t('先选一个脚本，或录一段'), 'err'); }
     else if (scope === 'clicker') HX.startClicker();
-    else { if (R.editor.events.length) HX.startPlayback(HX.editorScript(), 'macro'); else HX.startClicker(); }
+    else { if (canPb && R.editor.events.length) HX.startPlayback(HX.editorScript(), 'macro'); else if (canCk) HX.startClicker(); else UI.toast(t('先选一个脚本，或录一段'), 'err'); }
   };
   HX.applyWallpaper = function () {
     var layer = UI.$('#wallpaperLayer');
@@ -147,9 +158,13 @@
     setTimeout(function () { try { input.focus(); } catch (e) {} }, 80);
     return h;
   };
+  var lastCkKeyAt = 0;
   HX.onNativeKey = function (key, isDown) {
     if (!key) return;
+    var norm = String(key).toLowerCase();
+    var ckKey = (S.clicker.triggerHotkey || '').toLowerCase();
     if (isDown === false) {
+      if (ckKey && norm === ckKey && S.clicker.triggerMode === 'hold' && R.clicker.running) { HX.stopClicker(); return; }
       if (S.macro.triggerMode === 'hold' && R.pb.active && !R.pb.paused) HX.pausePlayback();
       return;
     }
@@ -159,31 +174,48 @@
       if (input) { input.value = key; HX.toast(t('已捕获：{0}', key), 'ok'); }
       return;
     }
-    var norm = String(key).toLowerCase();
     if (norm === (S.settings.estopHotkey || '').toLowerCase() && S.settings.estopHotkey) { HX.estop(); return; }
     if (norm === (S.settings.powerHotkey || '').toLowerCase() && S.settings.powerHotkey) { HX.togglePower(); return; }
-    if (norm === (S.settings.unifiedHotkey || '').toLowerCase() && S.settings.unifiedEnabled && S.settings.unifiedHotkey) { HX.unifiedTrigger(); return; }
-    if (norm === (S.macro.recordHotkey || '').toLowerCase() && S.macro.recordHotkey) { if (R.rec.active) HX.stopRecordingSave(); else HX.startRecording(); return; }
-    if (norm === (S.macro.playHotkey || '').toLowerCase() && S.macro.playHotkey) {
-      if (S.macro.triggerMode === 'hold') { if (!R.pb.active || R.pb.paused) HX.continueLastPlayback(); }
-      else if (R.pb.active) HX.stopPlayback(); else if (R.editor.events.length) HX.startPlayback(HX.editorScript(), 'macro');
+    if (norm === (S.macro.stopHotkey || '').toLowerCase() && S.macro.stopHotkey) { HX.estop(); return; }
+    // 支路关闭时启动类热键一律静默忽略；急停 / 总开关 / 停止键永远有效
+    if (ckKey && norm === ckKey) {
+      if (!HX.canRun('clicker')) return;
+      if (S.clicker.triggerMode === 'hold') { if (!R.clicker.running) HX.startClicker({ silent: true }); }
+      else { var now = Date.now(); if (now - lastCkKeyAt > 180) { lastCkKeyAt = now; if (R.clicker.running) HX.stopClicker(); else HX.startClicker({ silent: true }); } }
       return;
     }
-    if (norm === (S.macro.stopHotkey || '').toLowerCase() && S.macro.stopHotkey) { HX.estop(); return; }
+    if (norm === (S.settings.unifiedHotkey || '').toLowerCase() && S.settings.unifiedHotkey) {
+      if (!S.settings.unifiedEnabled) return;
+      HX.unifiedTrigger({ silent: true, fromHotkey: true });
+      return;
+    }
+    if (norm === (S.macro.recordHotkey || '').toLowerCase() && S.macro.recordHotkey) {
+      if (R.rec.active) { HX.stopRecordingSave(); return; }
+      if (HX.canRun('macro')) HX.startRecording({ silent: true });
+      return;
+    }
+    if (norm === (S.macro.playHotkey || '').toLowerCase() && S.macro.playHotkey) {
+      if (S.macro.triggerMode === 'hold') { if ((!R.pb.active || R.pb.paused) && HX.canRun('macro')) HX.continueLastPlayback({ silent: true }); }
+      else if (R.pb.active) HX.stopPlayback(); else if (HX.canRun('macro') && R.editor.events.length) HX.startPlayback(HX.editorScript(), 'macro', { silent: true });
+      return;
+    }
     for (var i = 0; i < S.scripts.length; i++) {
       var sc = S.scripts[i];
-      if (sc.hotkey && sc.hotkey.toLowerCase() === norm) { HX.startPlayback(sc, 'scripts'); break; }
+      if (sc.hotkey && sc.hotkey.toLowerCase() === norm) { if (HX.canRun('scripts')) HX.startPlayback(sc, 'scripts', { silent: true }); break; }
     }
   };
 
   /* ---------- 通用 ---------- */
   function isNative() { return !!(HX.native && HX.native.active()); }
   HX.isNative = isNative;
+  function branchFlagsJson() {
+    return { clicker: HX.branchOn('clicker'), macro: HX.branchOn('macro'), scripts: HX.branchOn('scripts'), unified: HX.branchOn('unified') };
+  }
   function clickerConfigJson() {
     var cfg = S.clicker, pt = cfg.point || { x: 0.5, y: 0.5 };
     var pts = HX.clickerPoints ? HX.clickerPoints() : [];
     if (!pts.length) pts = [{ x: pt.x, y: pt.y }];
-    return { intervalMs: cfg.intervalMs, rhythm: cfg.rhythm, jitter: cfg.jitter, repeat: cfg.repeat, delayMs: cfg.delayMs, x: pts[0].x, y: pts[0].y, points: pts, multiMode: cfg.multiMode || 'sequence', outputMode: cfg.outputMode || 'tap', holdMs: cfg.holdMs || 0 };
+    return { intervalMs: cfg.intervalMs, rhythm: cfg.rhythm, jitter: cfg.jitter, repeat: cfg.repeat, multiCycles: Math.max(0, Number(cfg.multiCycles) || 0), delayMs: cfg.delayMs, x: pts[0].x, y: pts[0].y, points: pts, multiMode: cfg.multiMode || 'sequence', outputMode: cfg.outputMode || 'tap', holdMs: cfg.holdMs || 0, powerOn: !!S.settings.power, branches: branchFlagsJson() };
   }
   HX.clickerConfigJson = clickerConfigJson;
   function targetAppOf(script) {
@@ -200,7 +232,8 @@
       name: (script && script.name) || '', events: (script && script.events) || [], speed: S.macro.speed, loops: S.macro.loops,
       loopForever: !!S.macro.loopForever, gapMs: S.macro.gapMs, trimStart: !!S.macro.trimStart, holdShorten: S.macro.holdShorten || 0,
       background: !!S.macro.background, targetApp: targetAppOf(script), returnToApp: opts.returnToApp !== undefined ? !!opts.returnToApp : (S.macro.returnToApp !== false),
-      startIndex: Math.max(0, Number(opts.fromIndex) || 0), startLoop: Math.max(0, Number(opts.fromLoop) || 0)
+      startIndex: Math.max(0, Number(opts.fromIndex) || 0), startLoop: Math.max(0, Number(opts.fromLoop) || 0),
+      branch: opts.branch || 'macro', powerOn: !!S.settings.power, branches: branchFlagsJson()
     };
   }
   // 小窗自定义配置：浏览器与 Android 原生悬浮窗共用同一份模式、功能模块、折叠状态与脚本列表
@@ -233,6 +266,7 @@
       mode: mode, prevMode: S.settings.floatPrevMode || 'compact', modules: effFloatModules(mode),
       collapsed: { ck: effCollapsed(mode, 'ck'), pts: effCollapsed(mode, 'pts'), pb: effCollapsed(mode, 'pb'), ai: effCollapsed(mode, 'ai') },
       showPointMarks: S.settings.showPointMarks !== false,
+      powerOn: !!S.settings.power, branches: branchFlagsJson(),
       multiMode: S.clicker.multiMode || 'sequence', intervalMs: Number(S.clicker.intervalMs) || 100, outputMode: S.clicker.outputMode || 'tap',
       points: HX.clickerPoints ? HX.clickerPoints() : [],
       returnToApp: S.macro.returnToApp !== false, pbSpeed: S.macro.speed || 1, pbLoops: S.macro.loops || 1,
@@ -291,6 +325,71 @@
   HX.requirePower = function () {
     if (!S.settings.power) { UI.toast(t('总开关已关闭 · 先打开右上角「总开关」'), 'err'); return false; }
     return true;
+  };
+  HX.branchOn = function (part) {
+    if (part === 'unified') return !!S.settings.unifiedEnabled;
+    var b = S.settings.branches || {};
+    return b[part] !== false;
+  };
+  HX.canRun = function (part) { return !!S.settings.power && HX.branchOn(part); };
+  HX.branchLabel = function (part) {
+    return t(part === 'clicker' ? '连点支路' : (part === 'scripts' ? '脚本支路' : (part === 'unified' ? '统一触发支路' : '宏支路')));
+  };
+  HX.branchBlockedReason = function (part) {
+    if (!S.settings.power) return t('总开关已关闭 · 先打开右上角「总开关」');
+    return t('{0}已关闭 · 打开对应支路开关后再开始', HX.branchLabel(part));
+  };
+  HX.requireBranch = function (part, silent) {
+    if (HX.canRun(part)) return true;
+    if (!silent) UI.toast(HX.branchBlockedReason(part), 'err');
+    return false;
+  };
+  function branchStateText(part) { return !HX.branchOn(part) ? t('支路已关闭') : (!S.settings.power ? t('总闸断') : t('支路已开启')); }
+  function branchSubText(part) {
+    if (!S.settings.power) return t('总开关已关闭 · 打开总开关后才能运行');
+    return HX.branchOn(part) ? t('并联于总开关 · 独立控制本功能') : t('即使总开关开着也不会触发');
+  }
+  HX.branchStripHtml = function (part, id) {
+    var on = HX.branchOn(part);
+    return '<div class="branch-strip' + (on ? '' : ' off') + (S.settings.power ? '' : ' master-off') + '"' + (id ? ' id="' + id + '"' : '') + ' data-branch-strip="' + part + '">' +
+      '<div class="branch-strip-main"><div class="branch-strip-title">' + UI.esc(HX.branchLabel(part)) + '<span class="branch-tag">' + UI.esc(branchStateText(part)) + '</span></div>' +
+      '<div class="branch-strip-sub">' + UI.esc(branchSubText(part)) + '</div></div>' +
+      '<button class="switch" type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" data-act="toggleBranch" data-branch="' + part + '" aria-label="' + UI.esc(HX.branchLabel(part)) + '"></button></div>';
+  };
+  HX.syncBranchStrip = function (part) {
+    var el = UI.$('[data-branch-strip="' + part + '"]');
+    if (!el) return;
+    var on = HX.branchOn(part), mp = !!S.settings.power;
+    el.classList.toggle('off', !on); el.classList.toggle('master-off', !mp);
+    var sw = el.querySelector('.switch'); if (sw) sw.setAttribute('aria-checked', on ? 'true' : 'false');
+    var tag = el.querySelector('.branch-tag');
+    if (tag) {
+      var txt = branchStateText(part);
+      if (tag.textContent !== txt) { tag.textContent = txt; UI.pop(tag, 'pop', 280); }
+    }
+    var sub = el.querySelector('.branch-strip-sub'); if (sub) sub.textContent = branchSubText(part);
+  };
+  HX.setBranch = function (part, value) {
+    var on = !!value;
+    if (part !== 'unified' && part !== 'clicker' && part !== 'macro' && part !== 'scripts') return;
+    if (part === 'unified') S.settings.unifiedEnabled = on;
+    else { S.settings.branches = S.settings.branches || { clicker: true, macro: true, scripts: true }; S.settings.branches[part] = on; }
+    save();
+    if (isNative()) { try { HX.pushOverlayConfig(); } catch (e) {} }
+    if (!on && part !== 'unified') {
+      if (part === 'clicker' && R.clicker.running) HX.stopClicker();
+      if (part === 'macro') {
+        if (R.rec.active) HX.stopRecordingSave(true);
+        if (R.pb.active && (R.pb.branch || 'macro') !== 'scripts') HX.stopPlayback();
+      }
+      if (part === 'scripts' && R.pb.active && R.pb.branch === 'scripts') HX.stopPlayback();
+    }
+    UI.haptic(8);
+    syncShell();
+    var page = HX.pages[HX.tab]; if (page && page.sync) page.sync();
+    if (HX.floatBall && HX.floatBall.paint) { try { HX.floatBall.paint(); } catch (e) {} }
+    if (part === 'unified') UI.toast(on ? t('统一触发已开启') : t('统一触发已关闭'), on ? 'ok' : 'info');
+    else UI.toast(on ? t('{0}已开启', HX.branchLabel(part)) : t('{0}已关闭', HX.branchLabel(part)), on ? 'ok' : 'info');
   };
 
   /* ---------- 屏幕常亮 ---------- */
@@ -420,9 +519,22 @@
       else if (mode === 'double') { HX.dispatchTapAt(px, py); setTimeout(function () { HX.dispatchTapAt(px, py); }, 70); }
       else HX.dispatchTapAt(px, py);
     };
-    if (cfg.multiMode === 'parallel') { pts.forEach(fire); c.count += pts.length; }
-    else { var idx = (c.pointCursor || 0) % pts.length; fire(pts[idx]); c.pointCursor = (idx + 1) % pts.length; cfg.lastPointIdx = c.pointCursor; c.count += 1; }
-    if (cfg.repeat && c.count >= cfg.repeat) { clickerFinish(); return; }
+    var multiCycles = Math.max(0, Math.round(Number(cfg.multiCycles) || 0));
+    if (multiCycles > 0) {
+      if (c.cyclesDone === undefined) c.cyclesDone = 0;
+      if (cfg.multiMode === 'parallel') {
+        pts.forEach(fire); c.count += pts.length; c.cyclesDone += 1;
+      } else {
+        var idx = (c.pointCursor || 0) % pts.length; fire(pts[idx]);
+        var next = (idx + 1) % pts.length; c.pointCursor = next; cfg.lastPointIdx = next; c.count += 1;
+        if (next === 0) c.cyclesDone += 1;
+      }
+      if (c.cyclesDone >= multiCycles) { clickerFinish(); return; }
+    } else {
+      if (cfg.multiMode === 'parallel') { pts.forEach(fire); c.count += pts.length; }
+      else { var idx2 = (c.pointCursor || 0) % pts.length; fire(pts[idx2]); c.pointCursor = (idx2 + 1) % pts.length; cfg.lastPointIdx = c.pointCursor; c.count += 1; }
+      if (cfg.repeat && c.count >= cfg.repeat) { clickerFinish(); return; }
+    }
     clickerScheduleNext();
   }
   function clickerFinish() {
@@ -436,23 +548,24 @@
     save(); HX.sync();
     UI.toast(t('连点完成 · 共 {0} 次', c.count), 'ok');
   }
-  HX.startClicker = function () {
-    if (!HX.requirePower()) return;
-    if (!HX.ensureIdle()) return;
+  HX.startClicker = function (opts) {
+    opts = opts || {};
+    if (!HX.requireBranch('clicker', !!opts.silent)) return false;
+    if (!HX.ensureIdle()) return false;
     if (isNative()) {
-      if (!HX.native.accessibilityEnabled()) { UI.toast(t('需要先开启无障碍服务'), 'err'); HX.native.openAccessibilitySettings(); return; }
+      if (!HX.native.accessibilityEnabled()) { UI.toast(t('需要先开启无障碍服务'), 'err'); HX.native.openAccessibilitySettings(); return false; }
       var ncfg = clickerConfigJson();
       HX.native.setClickerConfig(ncfg);
       var nc = R.clicker;
-      nc.running = true; nc.paused = false; nc.count = 0; nc.elapsedMs = 0; nc.phase = 'run'; nc.native = true;
+      nc.running = true; nc.paused = false; nc.count = 0; nc.cyclesDone = 0; nc.elapsedMs = 0; nc.phase = 'run'; nc.native = true;
       HX.native.startClicker(ncfg);
       UI.haptic(12); acquireWakeLock(); HX.sync();
-      return;
+      return true;
     }
     var c = R.clicker;
     var cfg = S.clicker;
     if (cfg.posMode === 'fixed' && !cfg.point) cfg.point = { x: 0.5, y: 0.5 };
-    c.running = true; c.paused = false; c.count = 0; c.elapsedMs = 0; c.pausedElapsed = 0; c.pausedTotal = 0;
+    c.running = true; c.paused = false; c.count = 0; c.cyclesDone = 0; c.elapsedMs = 0; c.pausedElapsed = 0; c.pausedTotal = 0;
     c.pointCursor = cfg.multiResume ? (Number(cfg.lastPointIdx) || 0) % (ptsCountFor(cfg) || 1) : 0;
     c.phase = 'delay'; c.delayLeft = Math.max(0, Number(cfg.delayMs) || 0); c.delayStart = performance.now();
     UI.haptic(12);
@@ -490,6 +603,7 @@
   HX.resumeClicker = function () {
     var c = R.clicker;
     if (!c.running || !c.paused) return;
+    if (!HX.requireBranch('clicker')) return;
     if (isNative() && c.native) { c.paused = false; HX.native.resumeClicker(); HX.sync(); return; }
     c.paused = false;
     if (c.phase === 'delay') {
@@ -574,12 +688,14 @@
     if (HX.tab === 'macro') { HX.pages.macro.renderEvents(); HX.sync(); }
     else HX.sync();
   }
-  HX.startRecording = function () {
-    if (!HX.requirePower()) return;
-    if (!HX.ensureIdle()) return;
+  HX.startRecording = function (opts) {
+    opts = opts || {};
+    if (!HX.requireBranch('macro', !!opts.silent)) return false;
+    if (!HX.ensureIdle()) return false;
     if (isNative()) {
-      if (!HX.native.accessibilityEnabled()) { UI.toast(t('需要先开启无障碍服务'), 'err'); HX.native.openAccessibilitySettings(); return; }
+      if (!HX.native.accessibilityEnabled()) { UI.toast(t('需要先开启无障碍服务'), 'err'); HX.native.openAccessibilitySettings(); return false; }
       var nr = R.rec;
+      nr.silentStop = false;
       nr.active = true; nr.native = true; nr.events = []; nr.startAt = performance.now(); nr.elapsedMs = 0;
       HX.native.startRecord();
       UI.haptic(12); acquireWakeLock(); HX.sync();
@@ -587,6 +703,7 @@
       return;
     }
     var r = R.rec;
+    r.silentStop = false;
     r.active = true; r.startAt = performance.now(); r.events = []; r.down = null; r.elapsedMs = 0;
     r.meta = { source: 'record', tabId: HX.tab, pageUrl: location.pathname + location.search + location.hash, scrollX: global.scrollX || 0, scrollY: global.scrollY || 0 };
     doc.addEventListener('pointerdown', recDown, true);
@@ -610,21 +727,40 @@
     if (r.tick) { clearInterval(r.tick); r.tick = null; }
     releaseWakeLockIfIdle();
   }
-  HX.stopRecordingSave = function () {
+  function keepRecordingDraft(events, duration, meta) {
+    R.editor = { events: events.slice(), duration: duration, name: HX.defaultScriptName(), savedId: null, origin: 'record' };
+    R.editor.meta = meta || { source: 'record' };
+    S.macro.currentId = null;
+    save();
+    if (HX.tab === 'macro' && HX.pages.macro && HX.pages.macro.renderEvents) HX.pages.macro.renderEvents();
+    HX.sync();
+    UI.toast(t('已停止录制，内容已保留为草稿'), 'ok');
+  }
+  HX.stopRecordingSave = function (silent) {
     var r = R.rec;
     if (!r.active) return;
-    if (isNative() && r.native) { HX.native.stopRecord(true); return; }
+    if (isNative() && r.native) {
+      if (silent) {
+        r.silentStop = true;
+        if (!HX.native.stopRecordSilent || !HX.native.stopRecordSilent(true)) HX.native.stopRecord(false);
+        return;
+      }
+      r.silentStop = false;
+      HX.native.stopRecord(true); return;
+    }
     r.elapsedMs = performance.now() - r.startAt;
     recCleanup();
-    if (!r.events.length) { r.events = []; HX.sync(); UI.toast(t('这次没有抓到任何操作，检查一下录制范围'), 'err'); return; }
+    if (!r.events.length) { r.events = []; HX.sync(); if (!silent) UI.toast(t('这次没有抓到任何操作，检查一下录制范围'), 'err'); return; }
     var events = r.events.slice();
-    var duration = E.scriptDuration(events);
+    var duration = E.scriptDuration(events), meta = r.meta || { source: 'record' };
     r.events = [];
-    HX.pages.macro.openSaveSheet(events, duration, r.meta || { source: 'record' });
+    if (silent) { keepRecordingDraft(events, duration, meta); return; }
+    HX.pages.macro.openSaveSheet(events, duration, meta);
   };
   HX.cancelRecording = function () {
     var r = R.rec;
     if (!r.active) return;
+    r.silentStop = false;
     if (isNative() && r.native) { HX.native.stopRecord(false); return; }
     recCleanup();
     r.events = [];
@@ -674,7 +810,7 @@
     if (idx <= 0 || (total > 0 && idx >= total)) { S.macro.checkpoint = null; save(); return; }
     S.macro.checkpoint = {
       scriptId: (pb.script && pb.script.id && pb.script.id !== '__draft__') ? pb.script.id : (S.macro.currentId || null),
-      name: pb.name || (pb.script && pb.script.name) || '', idx: idx, loop: pb.loop || 0, ts: Date.now(),
+      name: pb.name || (pb.script && pb.script.name) || '', idx: idx, loop: pb.loop || 0, ts: Date.now(), branch: pb.branch || 'macro',
       events: (!pb.script || !pb.script.id || pb.script.id === '__draft__') ? (pb.script ? pb.script.events : []) : null
     };
     save();
@@ -683,7 +819,8 @@
 
   HX.startPlayback = function (script, source, opts) {
     opts = opts || {};
-    if (!HX.requirePower()) return false;
+    var branch = opts.branch || (source === 'scripts' ? 'scripts' : 'macro');
+    if (!HX.requireBranch(branch, !!opts.silent)) return false;
     if (!HX.ensureIdle()) return false;
     if (!script || !script.events || !script.events.length) { UI.toast(t('这条录制没有事件'), 'err'); return false; }
     var fromIndex = Math.max(0, Math.min(script.events.length - 1, Number(opts.fromIndex) || 0));
@@ -691,11 +828,11 @@
     if (isNative()) {
       if (!HX.native.accessibilityEnabled()) { UI.toast(t('需要先开启无障碍服务'), 'err'); HX.native.openAccessibilitySettings(); return false; }
       var npb = R.pb;
-      npb.active = true; npb.paused = false; npb.script = script; npb.source = source || 'macro';
+      npb.active = true; npb.paused = false; npb.script = script; npb.source = source || 'macro'; npb.branch = branch;
       npb.idx = fromIndex; npb.total = script.events.length; npb.loop = fromLoop; npb.name = script.name || t('未命名');
       npb.stage = false; npb.native = true; npb.timeline = null;
       pbStageHide();
-      var pcfg = playbackConfigJson(script, { fromIndex: fromIndex, fromLoop: fromLoop, returnToApp: opts.returnToApp });
+      var pcfg = playbackConfigJson(script, { fromIndex: fromIndex, fromLoop: fromLoop, returnToApp: opts.returnToApp, branch: branch });
       HX.native.setPlaybackScript(pcfg);
       HX.native.startPlayback(pcfg);
       UI.haptic(12); acquireWakeLock(); HX.sync();
@@ -709,7 +846,7 @@
       try { global.scrollTo(Number(script.meta.scrollX) || 0, Number(script.meta.scrollY) || 0); } catch (e) {}
     }
     var pb = R.pb;
-    pb.active = true; pb.paused = false; pb.script = script; pb.source = source || 'macro';
+    pb.active = true; pb.paused = false; pb.script = script; pb.source = source || 'macro'; pb.branch = branch;
     pb.idx = fromIndex; pb.total = script.events.length; pb.loop = fromLoop; pb.name = script.name || t('未命名');
     pb.stage = opts.realUi ? false : !S.macro.tapUi;
     if (pb.stage) pbStageShow(); else pbStageHide();
@@ -732,9 +869,12 @@
   // 接着上次：暂停态直接继续；已停止/急停则从保存的断点位置继续（和电脑端断点续接一致）
   HX.continueLastPlayback = function (opts) {
     opts = opts || {};
+    var cp0 = S.macro.checkpoint;
+    var branch = opts.branch || (cp0 && cp0.branch) || 'macro';
+    if (!HX.requireBranch(branch, !!opts.silent)) return false;
     if (R.pb.active && R.pb.paused) { HX.resumePlayback(); return true; }
     if (R.pb.active) return false;
-    var cp = S.macro.checkpoint, script = null;
+    var cp = cp0, script = null;
     if (cp) {
       if (cp.scriptId) script = HX.findScript(cp.scriptId);
       if (!script && cp.events && cp.events.length) script = { id: '__cp__', name: cp.name || t('断点回放'), events: cp.events };
@@ -742,20 +882,23 @@
     if (!script || !script.events || !script.events.length) {
       script = HX.editorScript();
       if (!script.events.length) { UI.toast(t('还没有可回放的脚本'), 'err'); return false; }
-      return HX.startPlayback(script, 'resume', { returnToApp: opts.returnToApp });
+      return HX.startPlayback(script, 'resume', { returnToApp: opts.returnToApp, branch: branch, silent: opts.silent });
     }
     var idx = cp ? cp.idx : 0;
     if (idx >= script.events.length) idx = 0;
     if (idx > 0) UI.toast(t('从第 {0} 条接着回放', idx + 1), 'ok');
-    return HX.startPlayback(script, 'resume', { fromIndex: idx, fromLoop: cp ? cp.loop || 0 : 0, returnToApp: opts.returnToApp });
+    return HX.startPlayback(script, 'resume', { fromIndex: idx, fromLoop: cp ? cp.loop || 0 : 0, returnToApp: opts.returnToApp, branch: branch, silent: opts.silent });
   };
 
   // 去录制时的页面回放：原生切回录制的 App（运行中的任务直接置顶不重启动）；浏览器回到原页面滚动位置点真实控件
-  HX.playOnOrigin = function (script) {
+  HX.playOnOrigin = function (script, opts) {
+    opts = opts || {};
+    var branch = opts.branch || 'macro';
+    if (!HX.requireBranch(branch)) return false;
     if (!script) { script = HX.editorScript(); }
     if (!script || !script.events || !script.events.length) { UI.toast(t('先选一个脚本，或录一段'), 'err'); return false; }
     if (isNative()) {
-      var ok = HX.startPlayback(script, 'origin', { returnToApp: true });
+      var ok = HX.startPlayback(script, 'origin', { returnToApp: true, branch: branch });
       if (ok) UI.toast(t('正在回到录制时的页面回放'), 'ok');
       return ok;
     }
@@ -763,13 +906,13 @@
     if (meta.pageUrl && meta.pageUrl !== curUrl) {
       UI.confirmSheet({ title: t('回到录制页面回放'), message: t('这条脚本录制在另一个页面，现在跳过去并直接回放？'), okText: t('去回放') }).then(function (ok) {
         if (!ok) return;
-        try { sessionStorage.setItem('huxuh_autoplay', JSON.stringify({ scriptId: script.id, ts: Date.now() })); } catch (e) {}
+        try { sessionStorage.setItem('huxuh_autoplay', JSON.stringify({ scriptId: script.id, ts: Date.now(), branch: branch })); } catch (e) {}
         location.href = meta.pageUrl;
       });
       return false;
     }
     try { global.scrollTo(Number(meta.scrollX) || 0, Number(meta.scrollY) || 0); } catch (e) {}
-    var ok2 = HX.startPlayback(script, 'origin', { realUi: true, returnToApp: true });
+    var ok2 = HX.startPlayback(script, 'origin', { realUi: true, returnToApp: true, branch: branch });
     if (ok2) UI.toast(t('已在录制页面直接回放'), 'ok');
     return ok2;
   };
@@ -793,6 +936,7 @@
   HX.resumePlayback = function () {
     var pb = R.pb;
     if (!pb.active || !pb.paused) return;
+    if (!HX.requireBranch(pb.branch || 'macro')) return;
     if (isNative() && pb.native) { pb.paused = false; HX.native.resumePlayback(); HX.sync(); return; }
     if (!pb.timeline) return;
     pb.timeline.resume(); pb.paused = false; HX.sync();
@@ -1014,6 +1158,7 @@
     global.HX_I18N.setLang(S.settings.lang || 'zh');
     doc.documentElement.lang = S.settings.lang === 'en' ? 'en' : 'zh-CN';
     UI.applyDeviceAttrs();
+    doc.documentElement.classList.toggle('no-anim', S.settings.animations === false);
     HX.applyWallpaper();
     doc.title = S.settings.lang === 'en' ? 'huXuh\'s Macro · Mobile' : 'huXuh\'s Macro · 手机版';
     var rail = UI.$('#rail'), tabbar = UI.$('#tabbar');
@@ -1034,11 +1179,20 @@
     UI.toast(t('界面语言已切换'));
   };
   HX.togglePower = function () {
-    S.settings.power = !S.settings.power; save();
+    S.settings.power = !S.settings.power;
+    if (!S.settings.power) {
+      if (R.clicker.running) HX.stopClicker();
+      if (R.pb.active) HX.stopPlayback();
+      if (R.rec.active) HX.stopRecordingSave(true);
+      if (isNative()) { try { if (HX.native.stopAll) HX.native.stopAll(); } catch (e) {} }
+    }
+    save();
+    if (isNative()) { try { HX.pushOverlayConfig(); } catch (e) {} }
     UI.haptic(8);
     syncShell();
     var page = HX.pages[HX.tab]; if (page && page.sync) page.sync();
-    UI.toast(S.settings.power ? t('总开关已开启') : t('总开关已关闭'), S.settings.power ? 'ok' : 'info');
+    if (HX.floatBall && HX.floatBall.paint) { try { HX.floatBall.paint(); } catch (e) {} }
+    UI.toast(S.settings.power ? t('总开关已开启') : t('总开关已关闭，全部任务已停止'), S.settings.power ? 'ok' : 'info');
   };
   var onViewportChange = UI.debounce(function () {
     UI.applyDeviceAttrs();
@@ -1185,6 +1339,8 @@
   actions.pbToggle = function () { HX.togglePlaybackPause(); };
   actions.estop = function () { HX.estop(); };
   actions.unified = function () { HX.unifiedTrigger(); };
+  actions.toggleBranch = function (el) { var part = el.getAttribute('data-branch'); if (part) HX.setBranch(part, !HX.branchOn(part)); };
+  actions.toggleAnimations = function () { S.settings.animations = S.settings.animations === false; HX.save(); HX.applySettings(); var page = HX.pages[HX.tab]; if (page && page.sync) page.sync(); };
 
   /* ---------- 原生桥：状态同步 ---------- */
   function applyNativeState(st) {
@@ -1205,6 +1361,7 @@
       pb.native = true;
       if (!pb.script) pb.script = HX.editorScript();
       if (sp.name) pb.name = sp.name;
+      if (sp.branch) pb.branch = sp.branch; else if (!pb.branch) pb.branch = 'macro';
     } else if (pb.native) {
       pb.native = false; pb.script = null; pb.timeline = null; pb.paused = false;
     }
@@ -1305,20 +1462,26 @@
     });
     HX.native.on('recorded', function (d) {
       var rec = R.rec;
+      var silent = !!rec.silentStop || !!(d && d.silent);
+      rec.silentStop = false;
       rec.active = false; rec.native = false;
       releaseWakeLockIfIdle();
       var norm = E.normalizeScript({ events: (d && d.events) || [] });
-      if (!norm) { HX.sync(); UI.toast(t('这次没有抓到任何操作，检查一下录制范围'), 'err'); return; }
-      if (HX.tab !== 'macro') HX.go('macro');
+      if (!norm) { HX.sync(); if (!silent) UI.toast(t('这次没有抓到任何操作，检查一下录制范围'), 'err'); return; }
       var pkg = (d && d.app && d.app !== 'com.huxuh.macro') ? d.app : '';
-      HX.pages.macro.openSaveSheet(norm.events, norm.duration, { source: 'record', pkg: pkg, pageUrl: location.pathname + location.search + location.hash, scrollX: 0, scrollY: 0 });
+      var meta = { source: 'record', pkg: pkg, pageUrl: location.pathname + location.search + location.hash, scrollX: 0, scrollY: 0 };
+      if (silent) { keepRecordingDraft(norm.events, norm.duration, meta); return; }
+      if (HX.tab !== 'macro') HX.go('macro');
+      HX.pages.macro.openSaveSheet(norm.events, norm.duration, meta);
       HX.sync();
     });
-    HX.native.on('recordCancel', function () {
+    HX.native.on('recordCancel', function (d) {
       var rec = R.rec;
+      var silent = !!rec.silentStop || !!(d && d.silent);
+      rec.silentStop = false;
       rec.active = false; rec.native = false;
       releaseWakeLockIfIdle(); HX.sync();
-      UI.toast(t('已取消录制'));
+      if (!silent) UI.toast(t('已取消录制'));
     });
     HX.native.on('service', function (d) {
       if (d && d.enabled === false) {
@@ -1398,7 +1561,7 @@
         if (!raw) return;
         sessionStorage.removeItem('huxuh_autoplay');
         var ap = JSON.parse(raw);
-        if (ap && ap.scriptId && Date.now() - Number(ap.ts || 0) < 20000) { var sc = HX.findScript(ap.scriptId); if (sc) HX.startPlayback(sc, 'origin', { realUi: true }); }
+        if (ap && ap.scriptId && Date.now() - Number(ap.ts || 0) < 20000) { var sc = HX.findScript(ap.scriptId); if (sc) HX.startPlayback(sc, 'origin', { realUi: true, branch: ap.branch || 'macro' }); }
       } catch (e) {}
     }, 650);
     global.addEventListener('resize', onViewportChange);

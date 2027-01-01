@@ -45,6 +45,7 @@
     h += '<div class="page-head"><div class="page-head-main"><h1 class="page-title">' + UI.esc(t('连点器')) + '</h1><p class="page-sub">' + UI.esc(t('按设定节奏自动点击指定位置')) + '</p></div></div>';
     h += '<div class="page-grid"><div class="col">';
     h += '<section class="panel">';
+    h += HX.branchStripHtml('clicker');
     h += '<div class="state-line"><span class="led" id="ckLed"></span><span class="state" id="ckState"></span><span class="detail" id="ckDetail"></span></div>';
     h += '<div class="metrics"><div class="metric"><div class="metric-label">' + UI.esc(t('已点击')) + '</div><div class="metric-val" id="ckCount">0</div></div>' +
       '<div class="metric"><div class="metric-label">' + UI.esc(t('实际频率')) + '</div><div class="metric-val" id="ckRate">0.0<span>' + UI.esc(t('次/秒')) + '</span></div></div>' +
@@ -73,7 +74,8 @@
     h += '<div class="chips" style="margin-top:8px">' + QUICK.map(function (v) { return '<button class="chip quick-chip" type="button" data-act="setInterval" data-ms="' + v + '">' + v + ' ms</button>'; }).join('') + '</div></div>';
     h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('节奏曲线')) + '</span></div><div class="seg" id="ckRhythm">' + RHYTHMS.map(function (r) { return '<button type="button" data-act="setRhythm" data-rhythm="' + r[0] + '">' + UI.esc(t(r[1])) + '</button>'; }).join('') + '</div></div>';
     h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('抖动幅度')) + '</span><span class="val" id="ckJitterVal">' + Math.round(c.jitter || 0) + '%</span></div><input class="range" id="ckJitter" type="range" min="0" max="50" step="1" data-bind="clicker.jitter" data-kind="int" value="' + (c.jitter || 0) + '"></div>';
-    h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('点击次数')) + '</span></div><input class="input num" id="ckRepeat" type="number" inputmode="numeric" min="0" max="1000000" step="1" data-bind="clicker.repeat" data-kind="int" data-min="0" data-max="1000000" value="' + (c.repeat || 0) + '"><p class="field-hint">' + UI.esc(t('0 = 无限循环')) + '</p></div>';
+    h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('循环次数（轮）')) + '</span><span class="val">' + UI.esc(t('多点位专用')) + '</span></div><input class="input num" id="ckMultiCycles" type="number" inputmode="numeric" min="0" max="1000000" step="1" data-bind="clicker.multiCycles" data-kind="int" data-min="0" data-max="1000000" value="' + (c.multiCycles || 0) + '"><p class="field-hint">' + UI.esc(t('0 = 无限；1 = 所有点位按规则完整走一遍，不与首点混淆')) + '</p></div>';
+    h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('点击次数')) + '</span></div><input class="input num" id="ckRepeat" type="number" inputmode="numeric" min="0" max="1000000" step="1" data-bind="clicker.repeat" data-kind="int" data-min="0" data-max="1000000" value="' + (c.repeat || 0) + '"><p class="field-hint" id="ckRepeatHint">' + UI.esc(t('0 = 无限循环')) + '</p></div>';
     h += '<div class="field"><div class="field-label"><span>' + UI.esc(t('启动延迟')) + '</span></div><input class="input num" id="ckDelay" type="number" inputmode="numeric" min="0" max="60000" step="100" data-bind="clicker.delayMs" data-kind="int" data-min="0" data-max="60000" value="' + (c.delayMs || 0) + '"><p class="field-hint">' + UI.esc(t('单位 ms，留出挪开手的时间')) + '</p></div></section>';
     h += '</div><div class="col">';
     h += '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + UI.icon('layers') + UI.esc(t('触发与输出')) + '</h2></div>';
@@ -154,8 +156,9 @@
     var c = R().clicker, cfg = S().clicker;
     var led = UI.$('#ckLed'); if (!led) return;
     led.className = 'led' + (c.running ? (c.paused ? ' pause' : ' run') : '');
-    var st = !c.running ? (c.count > 0 ? t('已停止') : t('未运行')) : (c.paused ? t('已暂停') : t('连点中'));
-    if (UI.$('#ckState')) UI.$('#ckState').textContent = st;
+    var brOk = HX.canRun('clicker');
+    var st = !c.running ? (!brOk ? (!S().settings.power ? t('总开关已关') : t('支路已关闭')) : (c.count > 0 ? t('已停止') : t('未运行'))) : (c.paused ? t('已暂停') : t('连点中'));
+    if (UI.$('#ckState')) UI.flashText(UI.$('#ckState'), st);
     var det = UI.$('#ckDetail'); if (det) det.textContent = c.running ? t('间隔 {0} ms', Math.round(cfg.intervalMs)) : (c.count ? t('上次 {0} 次', c.count) : '');
     var elapsed = HX.clickerElapsed();
     if (UI.$('#ckCount')) UI.$('#ckCount').textContent = String(c.count);
@@ -163,9 +166,14 @@
     if (UI.$('#ckRate')) UI.$('#ckRate').innerHTML = rate.toFixed(1) + '<span>' + UI.esc(t('次/秒')) + '</span>';
     if (UI.$('#ckTime')) UI.$('#ckTime').textContent = E.formatClock(elapsed);
     var main = UI.$('#ckMain');
-    if (main) { main.className = 'btn btn-lg btn-block ' + (c.running ? 'btn-danger' : 'btn-primary'); main.innerHTML = UI.icon(c.running ? 'stop' : 'play') + '<span>' + UI.esc(c.running ? t('停止连点') : t('开始连点')) + '</span>'; }
+    if (main) {
+      main.className = 'btn btn-lg btn-block ' + (c.running ? 'btn-danger' : 'btn-primary'); main.disabled = !c.running && !brOk; main.innerHTML = UI.icon(c.running ? 'stop' : 'play') + '<span>' + UI.esc(c.running ? t('停止连点') : (!brOk ? (!S().settings.power ? t('总开关已关') : t('支路已关闭')) : t('开始连点'))) + '</span>';
+      // 运行状态翻转时主按钮弹一下
+      if (R().clicker._lastRunning !== undefined && R().clicker._lastRunning !== c.running) UI.pop(main, 'state-pop');
+      R().clicker._lastRunning = c.running;
+    }
     var pb = UI.$('#ckPause'); if (pb) { pb.disabled = !c.running; pb.innerHTML = UI.icon(c.paused ? 'play' : 'pause'); pb.setAttribute('aria-label', c.paused ? t('继续') : t('暂停')); }
-    var note = UI.$('#ckNote'); if (note) note.textContent = !S().settings.power ? t('总开关已关闭，打开后才能开始') : '';
+    var note = UI.$('#ckNote'); if (note) note.textContent = !S().settings.power ? t('总开关已关闭，打开后才能开始') : (!HX.branchOn('clicker') ? t('连点支路已关闭 · 打开上方支路开关后再开始') : (Number(cfg.multiCycles) > 0 ? t('循环轮数 {0} 轮生效中（多点位按整轮计）', Number(cfg.multiCycles)) : ''));
     UI.$$('#ckPosSeg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === cfg.posMode); if (b.getAttribute('data-mode') === 'follow' && isNative()) b.disabled = true; });
     UI.$$('#ckRhythm button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-rhythm') === cfg.rhythm); });
     UI.$$('#ckOutputSeg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === (cfg.outputMode || 'tap')); });
@@ -180,7 +188,11 @@
     var hv = UI.$('#ckHoldVal'); if (hv) hv.textContent = (cfg.holdMs || 100) + ' ms';
     var iv = UI.$('#ckInterval'); if (iv && doc.activeElement !== iv) iv.value = cfg.intervalUnit === 's' ? Number(cfg.intervalMs) / 1000 : cfg.intervalMs;
     var jr = UI.$('#ckJitter'); if (jr && doc.activeElement !== jr) jr.value = cfg.jitter || 0;
-    var rp = UI.$('#ckRepeat'); if (rp && doc.activeElement !== rp) rp.value = cfg.repeat || 0;
+    var mcyc = Math.max(0, Number(cfg.multiCycles) || 0);
+    var mce = UI.$('#ckMultiCycles'); if (mce && doc.activeElement !== mce) mce.value = mcyc;
+    var rp = UI.$('#ckRepeat'); if (rp) { if (doc.activeElement !== rp) rp.value = cfg.repeat || 0; rp.disabled = mcyc > 0; }
+    var rph = UI.$('#ckRepeatHint'); if (rph) rph.textContent = mcyc > 0 ? t('已由「循环次数（轮）」接管 · 轮数设为 0 可恢复') : t('0 = 无限循环');
+    HX.syncBranchStrip('clicker');
     var dl = UI.$('#ckDelay'); if (dl && doc.activeElement !== dl) dl.value = cfg.delayMs || 0;
     var un = UI.$('#ckUnified'); if (un) un.setAttribute('aria-checked', S().settings.unifiedEnabled ? 'true' : 'false');
     var ta = UI.$('#ckTargetApp'); if (ta) ta.textContent = R().screen.app || t('全局屏幕');
@@ -410,10 +422,10 @@
     HX.save(); renderPresets(); sync();
   };
   actions.bindHotkey = function (el) { HX.bindHotkey(el.getAttribute('data-path'), el.getAttribute('data-label')); };
-  actions.toggleUnified = function () { S().settings.unifiedEnabled = !S().settings.unifiedEnabled; HX.save(); sync(); };
+  actions.toggleUnified = function () { HX.setBranch('unified', !S().settings.unifiedEnabled); sync(); };
 
   HX.pages.clicker = {
     render: render, mount: mount, sync: sync, refresh: function () { renderPresets(); renderPoints(); sync(); },
-    onBind: function (path) { if (path === 'clicker.jitter' || path === 'clicker.holdMs' || path === 'clicker._intervalDisplay') sync(); }
+    onBind: function (path) { if (path === 'clicker.jitter' || path === 'clicker.holdMs' || path === 'clicker._intervalDisplay' || path === 'clicker.multiCycles') sync(); }
   };
 })(window);

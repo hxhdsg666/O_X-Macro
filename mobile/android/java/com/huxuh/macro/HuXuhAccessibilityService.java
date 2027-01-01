@@ -145,6 +145,10 @@ public class HuXuhAccessibilityService extends AccessibilityService {
     // 可配置 / 可缩放 / 原地刷新的悬浮小窗
     int panelW = 0, panelX = -1, panelY = -1;
     int ckPointIdx = 0;
+    int ckCyclesDone = 0;
+
+    // 并联电路开关：总开关 masterPowerOn + 支路 brClicker / brMacro / brScripts（与 WebView 和 SharedPreferences 同步）
+    volatile boolean masterPowerOn = true, brClicker = true, brMacro = true, brScripts = true, brUnified = false;
     WindowManager.LayoutParams panelLp;
     String lastBuiltPanelKey = "";
     String lastOverlayCfgRaw = "";
@@ -226,6 +230,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         panelY = prefs.getInt("panel_y", -1);
         lastOverlayCfgRaw = prefs.getString("overlay_cfg", "{}");
         try { overlayCfg = new JSONObject(lastOverlayCfgRaw); } catch (Exception e) { overlayCfg = new JSONObject(); lastOverlayCfgRaw = overlayCfg.toString(); }
+        restorePowerFlags();
         pbCheckpoint = parseJson(prefs.getString("pb_checkpoint", ""));
         markerEnabled = overlayCfg.optBoolean("showPointMarks", true);
         applyModeVisibility();
@@ -513,21 +518,104 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         } }, 320);
     }
 
+    // ======================= 并联支路开关（原生层兜底） =======================
+    String partLabel(String part) {
+        if ("clicker".equals(part)) return "连点支路";
+        if ("scripts".equals(part)) return "脚本支路";
+        if ("unified".equals(part)) return "统一触发支路";
+        return "宏支路";
+    }
+
+    boolean branchFlagOn(String part) {
+        if ("clicker".equals(part)) return brClicker;
+        if ("scripts".equals(part)) return brScripts;
+        if ("unified".equals(part)) return brUnified;
+        return brMacro;
+    }
+
+    String playbackBranchOf(JSONObject cfg) { return cfg != null ? cfg.optString("branch", "macro") : "macro"; }
+
+    boolean canNativeStart(String part, boolean toastReason) {
+        if (!masterPowerOn) { if (toastReason) toast("总开关已关闭 · 先打开总开关"); return false; }
+        if (!branchFlagOn(part)) { if (toastReason) toast(partLabel(part) + "已关闭 · 打开支路开关后再开始"); return false; }
+        return true;
+    }
+
+    void restorePowerFlags() {
+        // 优先用 prefs 中上次落盘的 pf_*（由每次配置同步刷新），再回退到 overlay_cfg
+        if (prefs != null && prefs.contains("pf_power")) {
+            masterPowerOn = prefs.getBoolean("pf_power", true);
+            brClicker = prefs.getBoolean("pf_ck", true);
+            brMacro = prefs.getBoolean("pf_macro", true);
+            brScripts = prefs.getBoolean("pf_scripts", true);
+            brUnified = prefs.getBoolean("pf_uni", false);
+        } else if (overlayCfg != null) {
+            masterPowerOn = overlayCfg.optBoolean("powerOn", true);
+            JSONObject b = overlayCfg.optJSONObject("branches");
+            if (b != null) {
+                brClicker = b.optBoolean("clicker", true); brMacro = b.optBoolean("macro", true);
+                brScripts = b.optBoolean("scripts", true); brUnified = b.optBoolean("unified", false);
+            }
+        }
+    }
+
+    void persistPowerFlags() {
+        if (prefs != null) {
+            prefs.edit().putBoolean("pf_power", masterPowerOn).putBoolean("pf_ck", brClicker)
+                    .putBoolean("pf_macro", brMacro).putBoolean("pf_scripts", brScripts)
+                    .putBoolean("pf_uni", brUnified).apply();
+        }
+    }
+
+    // 返回是否有开关状态变化；在 handler 线程调用
+    boolean applyPowerFlags(JSONObject o) {
+        boolean oldP = masterPowerOn, oldC = brClicker, oldM = brMacro, oldS = brScripts, oldU = brUnified;
+        if (o == null || (!o.has("powerOn") && o.optJSONObject("branches") == null)) return false;
+        if (o.has("powerOn")) masterPowerOn = o.optBoolean("powerOn", masterPowerOn);
+        JSONObject b = o.optJSONObject("branches");
+        if (b != null) {
+            if (b.has("clicker")) brClicker = b.optBoolean("clicker", true);
+            if (b.has("macro")) brMacro = b.optBoolean("macro", true);
+            if (b.has("scripts")) brScripts = b.optBoolean("scripts", true);
+            if (b.has("unified")) brUnified = b.optBoolean("unified", false);
+        }
+        persistPowerFlags();
+        boolean changed = oldP != masterPowerOn || oldC != brClicker || oldM != brMacro || oldS != brScripts || oldU != brUnified;
+        if (!changed) return false;
+        boolean stoppedAny = false;
+        if (!masterPowerOn) {
+            if (ckRunning) { stopClickerInternal(false); stoppedAny = true; }
+            if (pbActive) { stopPlaybackInternal(false, false); stoppedAny = true; }
+            if (recActive) { stopRecordInternal(true, true); stoppedAny = true; }
+        } else {
+            if (!brClicker && ckRunning) { stopClickerInternal(false); stoppedAny = true; }
+            if (!brMacro) {
+                if (recActive) { stopRecordInternal(true, true); stoppedAny = true; }
+                if (pbActive && !"scripts".equals(playbackBranchOf(pbCfg))) { stopPlaybackInternal(false, false); stoppedAny = true; }
+            }
+            if (!brScripts && pbActive && "scripts".equals(playbackBranchOf(pbCfg))) { stopPlaybackInternal(false, false); stoppedAny = true; }
+        }
+        updatePanelUi(); updateMiniBarUi();
+        if (stoppedAny) sendState();
+        return true;
+    }
+
     // ======================= 连点 =======================
     public void setClickerConfig(String json) {
         final JSONObject o = parseJson(json);
         if (o == null || handler == null) return;
-        handler.post(new Runnable() { @Override public void run() { clickerCfg = o; syncMarkersFromCfg(); updatePanelUi(); } });
+        handler.post(new Runnable() { @Override public void run() { applyPowerFlags(o); clickerCfg = o; syncMarkersFromCfg(); updatePanelUi(); } });
     }
 
     public void startClicker(String json) {
         final JSONObject o = parseJson(json);
         if (handler == null) return;
-        handler.post(new Runnable() { @Override public void run() { startClickerInternal(o != null ? o : clickerCfg); } });
+        handler.post(new Runnable() { @Override public void run() { if (o != null) applyPowerFlags(o); startClickerInternal(o != null ? o : clickerCfg); } });
     }
 
     void startClickerInternal(JSONObject cfg) {
         if (cfg == null) cfg = new JSONObject();
+        if (!canNativeStart("clicker", true)) { sendState(); return; }
         clickerCfg = cfg;
         refreshMetrics();
         stopPlaybackInternal(false, true);
@@ -535,7 +623,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         syncMarkersFromCfg();
         ArrayList<float[]> dodgePts = cfgPointsPx();
         autoDodgeOverlays(dodgePts);
-        ckRunning = true; ckPaused = false; ckCount = 0; ckPointIdx = 0; ckElapsed = 0; ckPausedElapsed = 0; ckPausedTotal = 0; ckPausedAt = 0; ckRemaining = 0;
+        ckRunning = true; ckPaused = false; ckCount = 0; ckPointIdx = 0; ckCyclesDone = 0; ckElapsed = 0; ckPausedElapsed = 0; ckPausedTotal = 0; ckPausedAt = 0; ckRemaining = 0;
         long delay = Math.max(0, Math.round(cfg.optDouble("delayMs", 0)));
         if (delay > 0) {
             ckDelayPhase = true; ckDelayLeft = delay; ckDelayStart = SystemClock.uptimeMillis();
@@ -587,16 +675,30 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         long holdMs = Math.max(0, cfg.optLong("holdMs", 0));
         String multi = cfg.optString("multiMode", "sequence");
         ArrayList<float[]> fired = new ArrayList<float[]>();
-        if ("parallel".equals(multi) && pts.size() > 1) {
-            firePoints(pts, mode, holdMs); fired.addAll(pts); ckCount += pts.size();
+        int multiCycles = Math.max(0, cfg.optInt("multiCycles", 0));
+        if (multiCycles > 0) {
+            if ("parallel".equals(multi) && pts.size() > 1) {
+                firePoints(pts, mode, holdMs); fired.addAll(pts); ckCount += pts.size(); ckCyclesDone++;
+            } else {
+                int idx = ckPointIdx % pts.size(); ckPointIdx++;
+                ArrayList<float[]> one = new ArrayList<float[]>(); one.add(pts.get(idx));
+                firePoints(one, mode, holdMs); fired.add(one.get(0)); ckCount++;
+                if (ckPointIdx % pts.size() == 0) ckCyclesDone++;
+            }
+            for (int i = 0; i < fired.size(); i++) pulseMarker(fired.get(i)[0], fired.get(i)[1]);
+            if (ckCyclesDone >= multiCycles) { finishClicker(); return; }
         } else {
-            int idx = ckPointIdx % pts.size(); ckPointIdx++;
-            ArrayList<float[]> one = new ArrayList<float[]>(); one.add(pts.get(idx));
-            firePoints(one, mode, holdMs); fired.add(one.get(0)); ckCount++;
+            if ("parallel".equals(multi) && pts.size() > 1) {
+                firePoints(pts, mode, holdMs); fired.addAll(pts); ckCount += pts.size();
+            } else {
+                int idx = ckPointIdx % pts.size(); ckPointIdx++;
+                ArrayList<float[]> one = new ArrayList<float[]>(); one.add(pts.get(idx));
+                firePoints(one, mode, holdMs); fired.add(one.get(0)); ckCount++;
+            }
+            for (int i = 0; i < fired.size(); i++) pulseMarker(fired.get(i)[0], fired.get(i)[1]);
+            int repeat = cfg.optInt("repeat", 0);
+            if (repeat > 0 && ckCount >= repeat) { finishClicker(); return; }
         }
-        for (int i = 0; i < fired.size(); i++) pulseMarker(fired.get(i)[0], fired.get(i)[1]);
-        int repeat = cfg.optInt("repeat", 0);
-        if (repeat > 0 && ckCount >= repeat) { finishClicker(); return; }
         long elapsed = currentClickerElapsed();
         long wait = Math.max(1, Math.round(intervalFor(cfg, elapsed)));
         ckNextAt = SystemClock.uptimeMillis() + wait;
@@ -649,6 +751,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
 
     void resumeClickerInternal() {
         if (!ckRunning || !ckPaused) return;
+        if (!canNativeStart("clicker", true)) { sendState(); return; }
         ckPaused = false;
         if (ckDelayPhase) {
             ckDelayStart = SystemClock.uptimeMillis();
@@ -680,13 +783,13 @@ public class HuXuhAccessibilityService extends AccessibilityService {
     public void setPlaybackScript(String json) {
         final JSONObject o = parseJson(json);
         if (o == null || handler == null) return;
-        handler.post(new Runnable() { @Override public void run() { pbCfg = o; updatePanelUi(); } });
+        handler.post(new Runnable() { @Override public void run() { applyPowerFlags(o); pbCfg = o; updatePanelUi(); } });
     }
 
     public void startPlayback(String json) {
         final JSONObject o = parseJson(json);
         if (handler == null) return;
-        handler.post(new Runnable() { @Override public void run() { startPlaybackInternal(o != null ? o : pbCfg); } });
+        handler.post(new Runnable() { @Override public void run() { if (o != null) applyPowerFlags(o); startPlaybackInternal(o != null ? o : pbCfg); } });
     }
 
     public void continuePlayback() {
@@ -702,6 +805,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         if (cp != null) {
             JSONObject cfg = parseJson(cp.optString("cfg", ""));
             if (cfg != null && cfg.optJSONArray("events") != null && cfg.optJSONArray("events").length() > 0) {
+                if (!canNativeStart(playbackBranchOf(cfg), true)) return;
                 int idx = cp.optInt("idx", 0), loop = cp.optInt("loop", 0);
                 try { cfg.put("startIndex", idx); cfg.put("startLoop", loop); } catch (Exception e) {}
                 pbCheckpoint = cp;
@@ -711,6 +815,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
             }
         }
         if (pbCfg != null && pbCfg.optJSONArray("events") != null && pbCfg.optJSONArray("events").length() > 0) {
+            if (!canNativeStart(playbackBranchOf(pbCfg), true)) return;
             startPlaybackInternal(pbCfg);
             toast("暂无可接断点，已从头回放");
         } else toast("还没有可回放的脚本");
@@ -722,6 +827,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
 
     void startPlaybackInternal(JSONObject cfg, int forceStartIndex) {
         if (cfg == null) return;
+        if (!canNativeStart(playbackBranchOf(cfg), true)) { sendState(); return; }
         JSONArray events = cfg.optJSONArray("events");
         if (events == null || events.length() == 0) { toast("还没有可回放的脚本"); return; }
         suppressNextCpSave = true;
@@ -938,6 +1044,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
 
     void resumePlaybackInternal() {
         if (!pbActive || !pbPaused) return;
+        if (!canNativeStart(playbackBranchOf(pbCfg), true)) { sendState(); return; }
         pbPaused = false;
         pbLoopStartWall = SystemClock.uptimeMillis() - pbElapsed;
         scheduleFromLoop(pbElapsed, pbIdx);
@@ -973,6 +1080,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
 
     void startRecordInternal() {
         if (recActive) return;
+        if (!canNativeStart("macro", true)) return;
         stopClickerInternal(false);
         suppressNextCpSave = true; stopPlaybackInternal(false, true); suppressNextCpSave = false;
         removeView(pickerView); pickerView = null;
@@ -1057,23 +1165,35 @@ public class HuXuhAccessibilityService extends AccessibilityService {
 
     public void stopRecord(final boolean save) {
         if (handler == null) { return; }
-        handler.post(new Runnable() { @Override public void run() { stopRecordInternal(save); } });
+        handler.post(new Runnable() { @Override public void run() { stopRecordInternal(save, false); } });
     }
 
-    void stopRecordInternal(boolean save) {
-        if (!recActive && recordView == null) { if (!save) MainActivity.postEvent("recordCancel", new JSONObject()); return; }
+    public void stopRecordSilent(final boolean save) {
+        if (handler == null) { return; }
+        handler.post(new Runnable() { @Override public void run() { stopRecordInternal(save, true); } });
+    }
+
+    void stopRecordInternal(boolean save) { stopRecordInternal(save, false); }
+
+    void stopRecordInternal(boolean save, boolean silent) {
+        if (!recActive && recordView == null) { if (!save && !silent) MainActivity.postEvent("recordCancel", new JSONObject()); return; }
         recActive = false; recHasDown = false;
         removeView(recordView); recordView = null; recStatus = null;
         if (save && recEvents.length() > 0) {
             try {
                 JSONObject o = new JSONObject();
                 o.put("events", recEvents); o.put("duration", scriptDuration(recEvents)); o.put("app", recAppPkg);
+                if (silent) o.put("silent", true);
                 MainActivity.postEvent("recorded", o);
-                bringMainFront();
+                if (!silent) bringMainFront();
             } catch (Exception e) {}
         } else {
-            MainActivity.postEvent("recordCancel", new JSONObject());
-            if (save) toast("这次没有抓到动作，未保存");
+            if (silent) {
+                try { JSONObject c = new JSONObject(); c.put("silent", true); MainActivity.postEvent("recordCancel", c); } catch (Exception e) {}
+            } else {
+                MainActivity.postEvent("recordCancel", new JSONObject());
+                if (save) toast("这次没有抓到动作，未保存");
+            }
         }
         recEvents = new JSONArray();
         sendState();
@@ -1449,7 +1569,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
                 return false;
             }
         });
-        try { wm.addView(ball, ballParams); ballView = ball; } catch (Exception e) { ballView = null; }
+        try { wm.addView(ball, ballParams); ballView = ball; ball.setAlpha(0f); ball.setScaleX(0.82f); ball.setScaleY(0.82f); ball.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(new android.view.animation.OvershootInterpolator(1.2f)).start(); } catch (Exception e) { ballView = null; }
     }
 
     // ======================= 悬浮小窗：原地更新不闪烁 + 极简/精简/全部/自定义 =======================
@@ -1461,6 +1581,8 @@ public class HuXuhAccessibilityService extends AccessibilityService {
     }
 
     void applyOverlayConfig(JSONObject o) {
+        // 开关标志必须在 lastOverlayCfgRaw 去重判断之前生效（onServiceConnected 已预填过该字符串）
+        applyPowerFlags(o);
         String raw = o.toString();
         if (raw.equals(lastOverlayCfgRaw)) return;
         lastOverlayCfgRaw = raw;
@@ -1517,7 +1639,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         if (wm == null || handler == null) return;
         handler.post(new Runnable() { @Override public void run() {
             if ("mini".equals(ovMode())) {
-                removeView(panelView); panelView = null; panelOpen = false;
+                hidePanelSmooth();
                 removeView(ballView); ballView = null;
                 if (ballEnabled) showMiniBar();
             } else {
@@ -1562,7 +1684,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         try { o.put("action", "setFloatMode"); o.put("mode", mode); } catch (Exception e) {}
         MainActivity.postEvent("overlayCmd", o);
         if ("mini".equals(mode)) {
-            removeView(panelView); panelView = null; panelOpen = false;
+            hidePanelSmooth();
             applyModeVisibility();
         } else {
             removeView(miniBarView); miniBarView = null;
@@ -1578,7 +1700,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
     void togglePanel() {
         if ("mini".equals(ovMode())) { setFloatModeLocal(prevNonMiniMode()); return; }
         if (panelView != null && panelOpen) {
-            panelOpen = false; removeView(panelView); panelView = null;
+            hidePanelSmooth();
             return;
         }
         removeView(miniBarView); miniBarView = null;
@@ -1598,6 +1720,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         panelX = Math.max(0, Math.min(Math.max(0, screenW - pw), x)); panelY = Math.max(0, Math.min(screenH - dp(120), y));
         panelLp = lpExact(pw, WindowManager.LayoutParams.WRAP_CONTENT, panelX, panelY);
         try { wm.addView(box, panelLp); panelView = box; } catch (Exception e) { panelView = null; panelOpen = false; return; }
+        animateOverlayIn(box, 14f);
         ensureOverlaysTouchable();
         updatePanelUi();
         if (ckRunning) autoDodgeOverlays(cfgPointsPx());
@@ -1631,23 +1754,78 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         return tv;
     }
 
-    // 按下立刻缩小变暗 + 触感反馈（返回 false 不影响 onClick 正常派发）
-    void attachPressFeedback(View v) {
+    // 按下平滑缩小变暗，松开带回弹（返回 false 不影响 onClick 正常派发）
+    void attachPressFeedback(final View v) {
         v.setOnTouchListener(new View.OnTouchListener() {
-            @Override public boolean onTouch(View v, MotionEvent e) {
+            @Override public boolean onTouch(View view, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         try { v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ex) {}
-                        v.setAlpha(0.7f); v.setScaleX(0.96f); v.setScaleY(0.96f);
+                        v.animate().cancel();
+                        v.animate().scaleX(0.95f).scaleY(0.95f).alpha(0.78f).setDuration(110)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                         return false;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        v.setAlpha(v.isEnabled() ? 1f : 0.42f); v.setScaleX(1f); v.setScaleY(1f);
+                        v.animate().cancel();
+                        v.animate().scaleX(1f).scaleY(1f).alpha(v.isEnabled() ? 1f : 0.42f).setDuration(190)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(1.3f)).start();
                         return false;
                 }
                 return false;
             }
         });
+    }
+
+    // 悬浮层入场：轻微上移 + 淡入
+    void animateOverlayIn(View v, float fromYdp) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.setAlpha(0f); v.setTranslationY(dp(fromYdp));
+        v.animate().alpha(1f).translationY(0f).setDuration(230)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+    }
+
+    void hidePanelSmooth() {
+        panelOpen = false;
+        final View pv = panelView;
+        panelView = null;
+        if (pv == null) return;
+        pv.animate().cancel();
+        pv.animate().alpha(0f).translationY(dp(10)).setDuration(150)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(new Runnable() { @Override public void run() { removeView(pv); } }).start();
+    }
+
+    void animateModalCardIn(final View backdrop, View card) {
+        if (backdrop == null || card == null) return;
+        backdrop.setAlpha(0f);
+        backdrop.animate().alpha(1f).setDuration(190).start();
+        card.setAlpha(0f); card.setScaleX(0.92f); card.setScaleY(0.92f); card.setTranslationY(dp(12));
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(250)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f)).start();
+    }
+
+    void fadeOutOverlayView(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.animate().alpha(0f).setDuration(170).withEndAction(new Runnable() {
+            final View target = v;
+            @Override public void run() { removeView(target); }
+        }).start();
+    }
+
+    void closeScriptListSmooth() {
+        View v = scriptListView;
+        scriptListView = null;
+        fadeOutOverlayView(v);
+    }
+
+    void closeAiPromptSmooth() {
+        View v = aiPromptView;
+        aiPromptView = null;
+        try { android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE); if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0); } catch (Exception e) {}
+        fadeOutOverlayView(v);
     }
 
     // 按住移动超 9dp 即拖动窗口并消费事件（不触发 onClick）；原地轻点则交回控件处理点击/折叠
@@ -1795,6 +1973,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         lastMiniPlayKind[0] = -1;
         miniBarView = bar;
         try { wm.addView(bar, miniLp); } catch (Exception e) { miniBarView = null; return; }
+        animateOverlayIn(bar, 10f);
         updateMiniBarUi();
     }
 
@@ -1808,6 +1987,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
             miniPlayIcon.setColor(running ? C_ON_DANGER : C_ON_ACCENT);
             miniPlayIcon.setBackground(makeBg(running ? C_DANGER : C_ACCENT, running ? C_DANGER : C_ACCENT, 14f));
         }
+        miniPlayIcon.setAlpha((kind == ICON_STOP || (masterPowerOn && brClicker)) ? 1f : 0.42f);
     }
 
     // 自动挑一个不压点位、不挡正中央的屏幕角落放运行条
@@ -1903,7 +2083,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         attachDragOrTap(dragBox, false);
         h1.addView(dragBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView xBtn = regBtn("close", "×"); xBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        xBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { panelOpen = false; removeView(panelView); panelView = null; } });
+        xBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hidePanelSmooth(); } });
         h1.addView(xBtn, new LinearLayout.LayoutParams(dp(32), dp(30)));
         box.addView(h1);
 
@@ -1949,6 +2129,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
             } });
             TextView bTry = regBtn("ckTry", "试按 1 点");
             bTry.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+                if (!canNativeStart("clicker", true)) return;
                 ArrayList<float[]> ps = cfgPointsPx(); if (ps.isEmpty()) { toast("还没有点位，先点「加点位」"); return; }
                 testTapInternal(ps.get(0)[0], ps.get(0)[1]);
             } });
@@ -2028,9 +2209,13 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         LinearLayout sr1 = row(); sr1.setPadding(0, dp(4), 0, 0);
         TextView bUni = regBtn("uni", "统一触发");
         bUni.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            if (ckRunning || pbActive || recActive) { stopAll(); }
-            else if (pbCfg != null && pbCfg.optJSONArray("events") != null && pbCfg.optJSONArray("events").length() > 0) { startPlaybackInternal(pbCfg); }
-            else { startClickerInternal(clickerCfg); }
+            if (ckRunning || pbActive || recActive) { stopAll(); return; }
+            if (!masterPowerOn) { toast("总开关已关闭 · 先打开总开关"); return; }
+            boolean hasEv = pbCfg != null && pbCfg.optJSONArray("events") != null && pbCfg.optJSONArray("events").length() > 0;
+            if (brMacro && hasEv) { startPlaybackInternal(pbCfg); }
+            else if (brClicker) { startClickerInternal(clickerCfg); }
+            else if (brMacro) { toast("还没有可回放的脚本"); }
+            else { toast("连点与宏支路均已关闭"); }
         } });
         TextView bEst = regBtn("estop", "■ 急停"); bEst.setMinHeight(dp(40)); bEst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         bEst.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { stopAll(); toast("已急停全部任务"); } });
@@ -2039,9 +2224,9 @@ public class HuXuhAccessibilityService extends AccessibilityService {
 
         LinearLayout sr2 = row();
         TextView bOpen = regBtn("open", "打开主界面");
-        bOpen.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { panelOpen = false; removeView(panelView); panelView = null; bringMainFront(); } });
+        bOpen.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hidePanelSmooth(); bringMainFront(); } });
         TextView bHide = regBtn("hide", "收起");
-        bHide.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { panelOpen = false; removeView(panelView); panelView = null; } });
+        bHide.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hidePanelSmooth(); } });
         sr2.addView(bOpen, rowLp(1)); sr2.addView(bHide, rowLp(1));
         final View resize = new View(this) {
             @Override protected void onDraw(Canvas canvas) {
@@ -2115,7 +2300,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         else if (pbCheckpoint != null) cpIdx = pbCheckpoint.optInt("idx", -1);
         String scriptName = pbCfg != null ? pbCfg.optString("name", "") : "";
         JSONObject mods = overlayCfg != null ? overlayCfg.optJSONObject("modules") : null;
-        String sig = mode + "|" + ckRunning + ckPaused + pbActive + pbPaused + recActive + aiBusy + "|" + clickerCfg.optString("multiMode", "sequence") + "|" + (int) clickerCfg.optDouble("intervalMs", 100) + "|" + clickerCfg.optString("outputMode", "tap") + "|" + markerEnabled + "|" + cfgPointsPx().size() + "|" + scriptName + "|" + cpIdx + "|";
+        String sig = mode + "|" + ckRunning + ckPaused + pbActive + pbPaused + recActive + aiBusy + "|" + clickerCfg.optString("multiMode", "sequence") + "|" + (int) clickerCfg.optDouble("intervalMs", 100) + "|" + clickerCfg.optString("outputMode", "tap") + "|" + markerEnabled + "|" + cfgPointsPx().size() + "|" + scriptName + "|" + cpIdx + "|pf:" + masterPowerOn + brClicker + brMacro + brScripts + "|" + playbackBranchOf(pbCfg) + "|";
         for (Object k : pBodies.keySet()) sig += k + (secCollapsedEffective(String.valueOf(k)) ? "0" : "1");
         if (pStatus != null) { String st = statusText(); if (!st.equals(pStatus.getText())) pStatus.setText(st); }
         if (sig.equals(lastPanelUiSig)) { updateMiniBarUi(); return; }
@@ -2133,14 +2318,16 @@ public class HuXuhAccessibilityService extends AccessibilityService {
             String title = k.equals("ck") ? "连点" : (k.equals("pts") ? ("点位与顺序（" + cfgPointsPx().size() + "）") : (k.equals("pb") ? "录制与回放" : "AI 工具"));
             styleBtn("secHead:" + k, (c ? "▸  " : "▾  ") + title, "dark", true);
         }
-        styleBtn("ck", ckRunning ? "■ 停止连点" : "▶ 开始连点", ckRunning ? "dan" : "pri", true);
+        boolean ckBrOk = masterPowerOn && brClicker;
+        boolean pbBrOk = masterPowerOn && branchFlagOn(playbackBranchOf(pbCfg));
+        styleBtn("ck", ckRunning ? "■ 停止连点" : "▶ 开始连点", ckRunning ? "dan" : "pri", ckRunning || ckBrOk);
         styleBtn("ckPause", ckPaused ? "▶ 继续" : "暂停", "std", ckRunning);
         int curIv = (int) clickerCfg.optDouble("intervalMs", 100);
         int[] ivs = { 50, 100, 200, 500 };
         for (int iv : ivs) styleBtn("iv" + iv, iv + "ms", Math.abs(curIv - iv) < 1 ? "out" : "dark", true);
         String om = clickerCfg.optString("outputMode", "tap");
         styleBtn("ckOut", "输出：" + ("hold".equals(om) ? "长按" : ("double".equals(om) ? "双击" : "轻点")), "std", true);
-        styleBtn("ckTry", "试按 1 点", "std", true);
+        styleBtn("ckTry", "试按 1 点", "std", ckBrOk);
 
         String mm = clickerCfg.optString("multiMode", "sequence");
         styleBtn("addPt", "＋ 加连点点位", "std", true);
@@ -2154,16 +2341,16 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         styleBtn("scPrev", "‹", "std", true);
         styleBtn("scNext", "›", "std", true);
         styleBtn("scCur", scriptName.length() > 0 ? scriptName : "点选脚本（还没有）", "dark", true);
-        styleBtn("pb", pbActive ? "■ 停止回放" : "▶ 回放脚本", pbActive ? "dan" : "pri", true);
+        styleBtn("pb", pbActive ? "■ 停止回放" : "▶ 回放脚本", pbActive ? "dan" : "pri", pbActive || pbBrOk);
         styleBtn("pbPause", pbPaused ? "▶ 继续" : "暂停", "std", pbActive);
-        styleBtn("cont", cpIdx >= 0 ? ("接着上次（" + (cpIdx + 1) + "）") : "接着上次", cpIdx >= 0 ? "out" : "dark", true);
-        styleBtn("origin", "回原页回放", "std", true);
-        styleBtn("rec", recActive ? "■ 停止并保存" : "● 录制手势", recActive ? "dan" : "std", true);
+        styleBtn("cont", cpIdx >= 0 ? ("接着上次（" + (cpIdx + 1) + "）") : "接着上次", cpIdx >= 0 ? "out" : "dark", masterPowerOn && (brMacro || brScripts));
+        styleBtn("origin", "回原页回放", "std", pbBrOk);
+        styleBtn("rec", recActive ? "■ 停止并保存" : "● 录制手势", recActive ? "dan" : "std", recActive || (masterPowerOn && brMacro));
 
         styleBtn("aiScreen", "AI 识别屏幕", "std", true);
         styleBtn("aiMacro", "AI 宏", "std", true);
 
-        styleBtn("uni", "统一触发", "std", true);
+        styleBtn("uni", "统一触发", "std", masterPowerOn && (ckRunning || pbActive || recActive || brClicker || brMacro));
         styleBtn("estop", "■ 急停", "dan", true);
         styleBtn("open", "打开主界面", "std", true);
         styleBtn("hide", "收起", "std", true);
@@ -2190,7 +2377,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
             c.put("speed", overlayCfg.optDouble("pbSpeed", 1)); c.put("loops", overlayCfg.optInt("pbLoops", 1)); c.put("loopForever", overlayCfg.optBoolean("pbLoopForever", false));
             c.put("gapMs", overlayCfg.optLong("pbGap", 0)); c.put("trimStart", false);
             String tApp = s.optString("targetApp", "");
-            c.put("targetApp", tApp); c.put("returnToApp", overlayCfg.optBoolean("returnToApp", true));
+            c.put("targetApp", tApp); c.put("returnToApp", overlayCfg.optBoolean("returnToApp", true)); c.put("branch", "macro");
             pbCfg = c;
             overlayCfg.put("currentScriptId", s.optString("id", ""));
             lastOverlayCfgRaw = overlayCfg.toString();
@@ -2213,8 +2400,8 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         hr.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView closeB = makeBtn("关闭", C_CARD2, C_TEXT, 0); hr.addView(closeB, new LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(hr);
-        closeB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removeView(scriptListView); scriptListView = null; } });
-        backdrop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removeView(scriptListView); scriptListView = null; } });
+        closeB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeScriptListSmooth(); } });
+        backdrop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeScriptListSmooth(); } });
 
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
@@ -2223,14 +2410,14 @@ public class HuXuhAccessibilityService extends AccessibilityService {
                 final JSONObject s = arr.optJSONObject(i); if (s == null) continue;
                 int cnt = s.optJSONArray("events") != null ? s.optJSONArray("events").length() : 0;
                 TextView b = makeBtn(s.optString("name", "未命名") + "  ·  " + cnt + " 条", C_CARD2, C_TEXT, 0); b.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT); b.setPadding(dp(10), dp(8), dp(10), dp(8));
-                b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectOverlayScript(s); removeView(scriptListView); scriptListView = null; toast("已选脚本，点「回放脚本」开始"); } });
+                b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectOverlayScript(s); closeScriptListSmooth(); toast("已选脚本，点「回放脚本」开始"); } });
                 list.addView(b, rowLp(1));
             }
         } else {
             TextView empty = new TextView(this); empty.setText("还没有脚本，去脚本库录制或让 AI 生成"); empty.setTextColor(C_TEXT2); empty.setPadding(0, dp(12), 0, dp(12)); list.addView(empty);
         }
         TextView libB = makeBtn("打开脚本库", C_CARD2, C_ACCENT, 0);
-        libB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removeView(scriptListView); scriptListView = null; openAppScriptsSection(); } });
+        libB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeScriptListSmooth(); openAppScriptsSection(); } });
         list.addView(libB, rowLp(1));
         sv.addView(list);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -2239,7 +2426,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(Math.min(screenW - dp(32), dp(330)), ViewGroup.LayoutParams.WRAP_CONTENT); cLp.gravity = Gravity.CENTER;
         backdrop.addView(card, cLp);
         scriptListView = backdrop;
-        try { wm.addView(backdrop, lpFull()); } catch (Exception e) { scriptListView = null; }
+        try { wm.addView(backdrop, lpFull()); animateModalCardIn(backdrop, card); } catch (Exception e) { scriptListView = null; }
     }
 
     void openAppSettingsSection() {
@@ -2269,7 +2456,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
             c.put("running", ckRunning); c.put("paused", ckPaused); c.put("count", ckCount); c.put("elapsedMs", currentClickerElapsed());
             o.put("clicker", c);
             JSONObject p = new JSONObject();
-            p.put("active", pbActive); p.put("paused", pbPaused); p.put("idx", pbIdx); p.put("total", pbTotal); p.put("loop", pbLoop); p.put("name", pbName);
+            p.put("active", pbActive); p.put("paused", pbPaused); p.put("idx", pbIdx); p.put("total", pbTotal); p.put("loop", pbLoop); p.put("name", pbName); p.put("branch", playbackBranchOf(pbCfg));
             o.put("playback", p);
             JSONObject r = new JSONObject(); r.put("active", recActive); r.put("count", recCount); o.put("recording", r);
             o.put("ball", ballEnabled);
@@ -2523,11 +2710,11 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         LinearLayout actions = row();
         TextView cancelBtn = makeBtn("取消", C_CARD2, C_TEXT, 0);
         TextView goBtn = makeBtn("生成脚本", C_ACCENT, C_ON_ACCENT, 0);
-        cancelBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removeView(aiPromptView); aiPromptView = null; } });
+        cancelBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeAiPromptSmooth(); } });
         goBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             String txt = input.getText() != null ? input.getText().toString().trim() : "";
             if (txt.length() == 0) { toast("先输入要做的操作"); return; }
-            removeView(aiPromptView); aiPromptView = null;
+            closeAiPromptSmooth();
             setAiStatus(true, "AI 正在生成脚本…");
             JSONObject o = new JSONObject();
             try {
@@ -2543,7 +2730,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         cardLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
         cardLp.setMargins(dp(16), dp(96), dp(16), 0);
         backdrop.addView(card, cardLp);
-        backdrop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removeView(aiPromptView); aiPromptView = null; } });
+        backdrop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeAiPromptSmooth(); } });
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -2552,7 +2739,7 @@ public class HuXuhAccessibilityService extends AccessibilityService {
         p.gravity = Gravity.TOP | Gravity.START;
         p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE;
         aiPromptView = backdrop;
-        try { wm.addView(backdrop, p); input.requestFocus(); } catch (Exception e) { aiPromptView = null; bringMainFront(); }
+        try { wm.addView(backdrop, p); input.requestFocus(); animateModalCardIn(backdrop, card); } catch (Exception e) { aiPromptView = null; bringMainFront(); }
     }
 
     public void setAiStatus(final boolean busy, final String label) {
