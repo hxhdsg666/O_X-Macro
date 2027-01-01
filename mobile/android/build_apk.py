@@ -90,6 +90,16 @@ def stage_sources():
         shutil.rmtree(STAGE)
     os.makedirs(STAGE, exist_ok=True)
     shutil.copy2(os.path.join(ROOT, 'AndroidManifest.xml'), os.path.join(STAGE, 'AndroidManifest.xml'))
+    # manifest 里硬编码的版本号以这里为准：staging 时替换成 VERSION/VERSION_CODE，
+    # 否则 aapt2 --version-code/--version-name 不生效（manifest 属性优先）。
+    manifest_path = os.path.join(STAGE, 'AndroidManifest.xml')
+    with open(manifest_path, 'r', encoding='utf-8') as mf:
+        manifest = mf.read()
+    import re as _re
+    manifest = _re.sub(r'android:versionCode="[^"]*"', 'android:versionCode="%s"' % VERSION_CODE, manifest)
+    manifest = _re.sub(r'android:versionName="[^"]*"', 'android:versionName="%s"' % VERSION, manifest)
+    with open(manifest_path, 'w', encoding='utf-8') as mf:
+        mf.write(manifest)
     shutil.copytree(os.path.join(ROOT, 'res'), os.path.join(STAGE, 'res'))
     shutil.copytree(os.path.join(ROOT, 'java'), os.path.join(STAGE, 'java'))
     www = os.path.join(STAGE, 'assets', 'www')
