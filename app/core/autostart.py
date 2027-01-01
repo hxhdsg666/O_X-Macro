@@ -2,7 +2,7 @@
 """开机自启动：读写当前用户的 Windows Run 项（不需要管理员权限）。
 
 和安装程序写的是同一个位置：
-    HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run  ->  "O_X Macro"
+    HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run  ->  "huXuh's Macro"
 安装时勾选「开机自启动」由 Inno Setup 写入；设置页的开关读写同一项，
 两边状态一致。卸载时安装程序会清掉这一项。
 """
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE_NAME = "O_X Macro"
+VALUE_NAME = "huXuh's Macro"
 
 
 def supported() -> bool:

@@ -121,7 +121,7 @@ def _wav_path(kind: str, volume: int) -> str | None:
         frames += b"\x00\x00" * int(_RATE * gap / 1000)
 
     try:
-        fd, path = tempfile.mkstemp(prefix=f"ox_{kind}_", suffix=".wav")
+        fd, path = tempfile.mkstemp(prefix=f"huxuh_{kind}_", suffix=".wav")
         import os
 
         os.close(fd)

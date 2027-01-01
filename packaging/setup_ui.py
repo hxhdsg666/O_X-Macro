@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""O_X 宏 1.2.2 自绘安装前端（石墨黑仪器面板 / 信号触发海报）。
+"""huXuh's Macro 1.2.2 自绘安装前端（石墨黑仪器面板 / 信号触发海报）。
 
 设计方向（遵循 anti-ai-slop / unslop 规范，并满足用户明确的视觉要求）：
   - Product：本机鼠标键盘宏工具，把重复操作录下来按脚本回放。
@@ -46,10 +46,10 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame,
                                QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QTextBrowser, QVBoxLayout, QWidget)
 
-APP = "O_X Macro"
-APP_ZH = "O_X 宏"
-VERSION = "1.2.2"
-PROJECT_URL = "https://github.com/hxhdsg666/O_X-Macro"
+APP = "huXuh's Macro"
+APP_ZH = "huXuh's Macro"
+VERSION = "1.3.0"
+PROJECT_URL = "https://github.com/hxhdsg666/huXuh-Macro"
 
 # 石墨黑 + 暖白 + 青柠信号色：与 app/theme.py 默认石墨主题同源（色板下沉一级增强纵深）
 BG = "#131416"          # 窗口主底：深邃石墨黑
@@ -75,7 +75,7 @@ TEXT = {
         "title": f"{APP_ZH} {VERSION} 安装程序",
         "brand": APP_ZH,
         "title_suffix": "安装程序",
-        "poster_brand": "O_X 宏",
+        "poster_brand": "huXuh's Macro",
         "poster_sub": f"v{VERSION} · 本机宏工具",
         "headline": f"安装 {APP_ZH}",
         "installing_headline": f"正在安装 {APP_ZH}",
@@ -124,7 +124,7 @@ TEXT = {
         "taskbar_note": "Windows 11 可能限制自动固定任务栏，已创建快捷方式，可右键手动固定",
         "badge_tip": "全部功能本机运行，数据不上传",
         "license_body": (
-            "O_X 宏是开源的本机鼠标宏工具，采用 MIT 许可证发布。\n\n"
+            "huXuh's Macro是开源的本机鼠标宏工具，采用 MIT 许可证发布。\n\n"
             "本软件仅用于合法的本机桌面自动化，不实现驱动级输入、进程注入、"
             "反检测或绕过游戏反作弊，也不会采集或上传你的个人数据。\n\n"
             "完整许可证文本见项目仓库根目录 LICENSE 文件。"
@@ -147,7 +147,7 @@ TEXT = {
         "title": f"{APP} {VERSION} Setup",
         "brand": APP,
         "title_suffix": "Setup",
-        "poster_brand": "O_X Macro",
+        "poster_brand": "huXuh's Macro",
         "poster_sub": f"v{VERSION} · Local macro studio",
         "headline": f"Install {APP}",
         "installing_headline": f"Installing {APP}",
@@ -196,7 +196,7 @@ TEXT = {
         "taskbar_note": "Windows 11 may block auto-pinning. You can pin it from the desktop shortcut",
         "badge_tip": "100% local. Nothing uploaded",
         "license_body": (
-            "O_X Macro is an open-source local macro tool released under the MIT License.\n\n"
+            "huXuh's Macro is an open-source local macro tool released under the MIT License.\n\n"
             "It is intended only for lawful local desktop automation. It does not include "
             "driver-level input, process injection, anti-detection or anti-cheat bypass, "
             "and it never collects or uploads your data.\n\n"
@@ -371,7 +371,7 @@ def _make_font(spec: tuple, fams: set[str]) -> QFont:
 
 
 def _default_dir() -> str:
-    return os.path.expandvars(r"%LOCALAPPDATA%\Programs\O_X Macro")
+    return os.path.expandvars(r"%LOCALAPPDATA%\Programs\huXuh's Macro")
 
 
 def _norm_lang(raw: str) -> str | None:
@@ -1373,7 +1373,7 @@ class SetupWindow(QWidget):
         self.expanded = False
         self.panel_h = 0
         self.worker: InstallWorker | None = None
-        self.log_path = Path(tempfile.gettempdir()) / "ox_macro_install.log"
+        self.log_path = Path(tempfile.gettempdir()) / "huxuh_macro_install.log"
         self._last_stage = "prepare"
         self._err_raw: str | None = None
         self._err_log_tail = ""
@@ -2022,7 +2022,7 @@ class SetupWindow(QWidget):
             tasks.append("startmenuicon")
         if self.chk_taskbar.is_checked():
             tasks.append("taskbarpin")
-        core = _res("O_X_Macro_Setup_core.exe")
+        core = _res("huXuh_Macro_Setup_core.exe")
         if not core.exists():
             self._show_error(f"Core installer not found: {core}", raw=True)
             return
@@ -2118,8 +2118,12 @@ class SetupWindow(QWidget):
 
 def _safe_exit(code: int) -> None:
     """Windows 下安全结束截图进程，避免 PySide6 后台线程在分离阶段退出码 139。"""
-    sys.stdout.flush()
-    sys.stderr.flush()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None:
+                stream.flush()
+        except Exception:
+            pass
     try:
         k32 = ctypes.windll.kernel32
         k32.GetCurrentProcess.restype = ctypes.c_void_p
@@ -2159,7 +2163,7 @@ def main() -> None:
                 w._last_stage = "files"
                 w.prog_step.setText(w.t["step_files"])
             elif idx == 3:
-                w.err_sub.setText(w.t["failed_sub"] + "\nC:\\Users\\you\\AppData\\Local\\Temp\\ox_macro_install.log")
+                w.err_sub.setText(w.t["failed_sub"] + "\nC:\\Users\\you\\AppData\\Local\\Temp\\huxuh_macro_install.log")
     if "--hover-idx" in sys.argv:
         i = sys.argv.index("--hover-idx")
         if i + 1 < len(sys.argv):

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from . import __release_name__, __version__, config, i18n, icons, theme
+from . import __app_name__, __release_name__, __version__, config, i18n, icons, theme
 from .core import backup, estop, feedback, hotkeys, power, qtguard, unified
 from .core import wallpaper as wallpaper_core
 from .core.recorder import BindWatcher
@@ -48,7 +48,7 @@ class WorkspaceWindow(QWidget):
         self.wid = wid
         self.index = index
         self.page = page
-        self.setWindowTitle(f"{title} #{wid} · O_X")
+        self.setWindowTitle(f"{title} #{wid} · {__app_name__}")
         self.setWindowIcon(icons.brand_icon())
         self.setStyleSheet(theme.qss())
         self.setMinimumSize(720, 520)
@@ -137,7 +137,7 @@ def chat_veil_alpha(veil) -> int:
 
 
 class MainWindow(QWidget):
-    TITLE = "O_X"
+    TITLE = "huXuh's Macro"
 
     # 首屏真正画出来时发一次：启动动画层靠它决定何时开始劈砍收尾
     first_ready = Signal()
@@ -1389,7 +1389,7 @@ class MainWindow(QWidget):
         bv = QVBoxLayout(brand_text)
         bv.setContentsMargins(0, 0, 0, 0)
         bv.setSpacing(0)
-        b = QLabel("O_X 宏")
+        b = QLabel("huXuh's Macro")
         b.setObjectName("Brand")
         s = QLabel(i18n.t("本地宏工作室"))
         s.setObjectName("BrandSub")
@@ -1816,7 +1816,7 @@ class MainWindow(QWidget):
         h.addWidget(self.st_multi)
         h.addStretch(1)
 
-        brand_name = "O_X Macro" if self._en else __release_name__
+        brand_name = __app_name__
         theme_name = theme.current().en.title() if self._en else theme.current().name
         right = QLabel(f"{brand_name}  ·  {theme_name}  ·  v{__version__}")
         right.setStyleSheet(

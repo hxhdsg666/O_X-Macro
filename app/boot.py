@@ -183,7 +183,7 @@ class BootScreen(QWidget):
         f_brand.setWeight(QFont.Bold)
         f_brand.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
         p.setFont(f_brand)
-        p.drawText(QRectF(x + 84, y + 20, 260, 30), Qt.AlignLeft | Qt.AlignVCenter, "O_X Macro")
+        p.drawText(QRectF(x + 84, y + 20, 260, 30), Qt.AlignLeft | Qt.AlignVCenter, "huXuh's Macro")
 
         f_sub = QFont("Microsoft YaHei UI")
         f_sub.setPixelSize(12)

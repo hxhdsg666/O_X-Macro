@@ -139,7 +139,7 @@ def steam_probe_dirs() -> list[Path]:
         except Exception:
             continue
 
-    env_custom = os.environ.get("OX_WE_STEAM_ROOT", "")
+    env_custom = os.environ.get("HUXUH_WE_STEAM_ROOT", "")
     if env_custom.strip():
         out.insert(0, Path(env_custom.strip()))
     return unique(p for p in out if p.is_dir())

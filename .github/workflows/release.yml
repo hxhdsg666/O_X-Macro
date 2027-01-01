@@ -32,22 +32,22 @@ jobs:
           - label: Windows x64
             runner: windows-latest
             target: win
-            artifact: O_X_Macro_Setup_x64.exe
+            artifact: huXuh_Macro_Setup_x64.exe
             optional: false
           - label: Windows ARM64
             runner: windows-11-arm
             target: win
-            artifact: O_X_Macro_Setup_arm64.exe
+            artifact: huXuh_Macro_Setup_arm64.exe
             optional: true
           - label: macOS ARM64
             runner: macos-latest
             target: mac
-            artifact: O_X_Macro_macOS_arm64.tar.gz
+            artifact: huXuh_Macro_macOS_arm64.tar.gz
             optional: true
           - label: Linux x64
             runner: ubuntu-latest
             target: linux
-            artifact: O_X_Macro_Linux_x64.tar.gz
+            artifact: huXuh_Macro_Linux_x64.tar.gz
             optional: true
 
     steps:
@@ -69,16 +69,16 @@ jobs:
           # build.py 依次产出 onedir 应用、Inno 静默核心、PySide6 自绘 setup.exe
           python packaging/build.py --target win
           $outDir = Join-Path (Get-Location).Path "packaging/output"
-          Rename-Item -Path (Join-Path $outDir "O_X_Macro_Setup.exe") `
+          Rename-Item -Path (Join-Path $outDir "huXuh_Macro_Setup.exe") `
             -NewName "${{ matrix.artifact }}"
-          Remove-Item -Path (Join-Path $outDir "O_X_Macro_Setup_core.exe") -Force
+          Remove-Item -Path (Join-Path $outDir "huXuh_Macro_Setup_core.exe") -Force
 
       - name: Build (macOS)
         if: matrix.target == 'mac'
         run: |
           python packaging/build.py --target mac --no-installer
           cd packaging/output
-          tar -czf O_X_Macro_macOS_arm64.tar.gz "O_X Macro"
+          tar -czf huXuh_Macro_macOS_arm64.tar.gz "huXuh's Macro"
 
       - name: Build (Linux)
         if: matrix.target == 'linux'
@@ -88,7 +88,7 @@ jobs:
           python -m pip install python-xlib
           python packaging/build.py --target linux --no-installer
           cd packaging/output
-          tar -czf O_X_Macro_Linux_x64.tar.gz "O_X Macro"
+          tar -czf huXuh_Macro_Linux_x64.tar.gz "huXuh's Macro"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

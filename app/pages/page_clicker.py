@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QBoxLayout, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QBoxLayout, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -18,7 +18,7 @@ from .. import config, i18n, icons, theme
 from ..core import estop, hotkeys, power, unified
 from ..core.clicker import ClickConfig, ClickerEngine, TriggerWatcher
 from ..core.keys import DEFAULT_OUTPUT, DEFAULT_TRIGGER, KeyBind
-from ..core.picker import NameCoordDialog, ScreenPicker
+from ..core.picker import MultiPointPicker, NameCoordDialog, PointMarksOverlay, ScreenPicker
 from ..core.presets import PresetStore
 from ..widgets import (
     Block, Card, ChipRow, NumberBox, Segmented, SliderRow, Stat, hline,
@@ -192,6 +192,52 @@ class CoordRow(QFrame):
             )
 
 
+class PointRow(QFrame):
+    """多点位列表的一行：序号圆圈 + 物理坐标 + 前移 / 后移 / 删除。"""
+
+    def __init__(self, index: int, total: int, x: int, y: int, on_move, on_del, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(34)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(4, 0, 2, 0)
+        h.setSpacing(6)
+
+        badge = QLabel(str(index + 1))
+        badge.setFixedSize(22, 22)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(
+            "QLabel{background:" + theme.ACCENT + "; color:" + theme.ON_ACCENT + "; border-radius:11px; font-size:12px; font-weight:700;}"
+        )
+        h.addWidget(badge, 0)
+
+        coord = QLabel(f"{x}, {y}")
+        coord.setStyleSheet("color:" + theme.TEXT + "; font-size:12px; font-family:" + theme.MONO + "; background:transparent;")
+        h.addWidget(coord, 1)
+
+        for label, tip, d, enabled in (
+            ("↑", i18n.t("前移"), -1, index > 0),
+            ("↓", i18n.t("后移"), 1, index < total - 1),
+        ):
+            b = QPushButton(label)
+            b.setProperty("variant", "ghost")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedSize(26, 26)
+            b.setToolTip(tip)
+            b.setEnabled(enabled)
+            b.setStyleSheet("QPushButton{padding:0; font-size:13px;}")
+            b.clicked.connect(lambda _c=False, ii=index, dd=d: on_move(ii, dd))
+            h.addWidget(b, 0)
+
+        del_btn = QPushButton("×")
+        del_btn.setProperty("variant", "ghost")
+        del_btn.setCursor(Qt.PointingHandCursor)
+        del_btn.setFixedSize(26, 26)
+        del_btn.setToolTip(i18n.t("删除"))
+        del_btn.setStyleSheet("QPushButton{padding:0; font-size:13px; color:" + theme.DANGER + ";}")
+        del_btn.clicked.connect(lambda _c=False, ii=index: on_del(ii))
+        h.addWidget(del_btn, 0)
+
+
 # ---------------------------------------------------------------------------
 # 页面
 # ---------------------------------------------------------------------------
@@ -214,6 +260,14 @@ class ClickerPage(ResponsivePage):
         self.watcher = TriggerWatcher(self._trigger)
         self.store = PresetStore()
         self._active_preset = self.store.get(str(self._cfg.get("preset") or ""))
+        self._points = self._load_points(self._cfg.get("points"))
+        self._multi_mode = "parallel" if self._cfg.get("multi_mode") == "parallel" else "sequence"
+        self._point_cursor = max(0, int(self._cfg.get("point_cursor", 0) or 0))
+        self._marks_overlay = None
+        self._last_hit_seq = 0
+        self._mark_timer = QTimer(self)
+        self._mark_timer.setInterval(40)
+        self._mark_timer.timeout.connect(self._poll_hit_marks)
 
         self._last_click = 0
         self._last_elapsed = 0.0
@@ -245,6 +299,7 @@ class ClickerPage(ResponsivePage):
         self._refresh_presets()
         self._refresh_summary()
         self._wire_autosave()
+        self._refresh_point_rows()
         self._note_timer = QTimer(self)
         self._note_timer.setSingleShot(True)
         self._note_timer.setInterval(5000)
@@ -261,20 +316,42 @@ class ClickerPage(ResponsivePage):
     # ------------------------------------------------------------------
     # 配置存取
     # ------------------------------------------------------------------
+    @staticmethod
+    def _load_points(raw) -> list[tuple[int, int]]:
+        out = []
+        if not isinstance(raw, list):
+            return out
+        for item in raw:
+            try:
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    out.append((int(item[0]), int(item[1])))
+                elif isinstance(item, dict) and "x" in item and "y" in item:
+                    out.append((int(item["x"]), int(item["y"])))
+            except Exception:
+                continue
+        return out
+
     def _save_config(self) -> None:
         """每次改动就落盘；字段名保持短，备份文件里也好读。"""
+        pos_idx = self.pos_seg.index() if hasattr(self, "pos_seg") else 0
+        pos_mode = "multi" if pos_idx == 2 else ("fixed" if pos_idx == 1 else "follow")
         config.put("clicker", {
             "trigger": self._trigger.as_dict(),
             "output": self._output.as_dict(),
             "mode": self._hold_mode,
-            "interval_ms": self.interval.ms(),
-            "hold_ms": self.hold.value(),
-            "repeat": self.repeat.value(),
-            "delay_ms": self.delay.value(),
-            "jitter": self.jitter.value(),
-            "rhythm": RHYTHMS[max(0, self.rhythm_seg.index())][0],
-            "pos_mode": "fixed" if self.pos_seg.index() == 1 else "follow",
+            "interval_ms": self.interval.ms() if hasattr(self, "interval") else 50,
+            "hold_ms": self.hold.value() if hasattr(self, "hold") else 0,
+            "repeat": self.repeat.value() if hasattr(self, "repeat") else 0,
+            "delay_ms": self.delay.value() if hasattr(self, "delay") else 0,
+            "jitter": self.jitter.value() if hasattr(self, "jitter") else 0,
+            "rhythm": RHYTHMS[max(0, self.rhythm_seg.index())][0] if hasattr(self, "rhythm_seg") else "steady",
+            "pos_mode": pos_mode,
             "preset": self._active_preset.pid if self._active_preset else "",
+            "points": [[int(x), int(y)] for x, y in self._points],
+            "multi_mode": self._multi_mode,
+            "multi_resume": bool(self.multi_resume_chk.isChecked()) if hasattr(self, "multi_resume_chk") else False,
+            "show_point_marks": bool(self.show_marks_chk.isChecked()) if hasattr(self, "show_marks_chk") else True,
+            "point_cursor": int(self._point_cursor),
         })
 
     def _wire_autosave(self) -> None:
@@ -411,10 +488,12 @@ class ClickerPage(ResponsivePage):
         self.interval.valueChanged.connect(self._sync_quick)
         body.addWidget(ruled(form_row("快捷间隔", self.quick)))
 
-        self.pos_seg = Segmented(["跟随鼠标", "固定坐标"],
-                                 1 if self._cfg.get("pos_mode") == "fixed" else 0)
+        pos_saved = self._cfg.get("pos_mode")
+        pos_idx = 2 if pos_saved == "multi" else (1 if pos_saved == "fixed" else 0)
+        self.pos_seg = Segmented(["跟随鼠标", "固定坐标", "多点位"], pos_idx)
         self.pos_seg._group.button(0).setToolTip(i18n.t("点击位置跟随当前鼠标指针"))
         self.pos_seg._group.button(1).setToolTip(i18n.t("固定在下方套用的坐标上点击，需先选一个预设"))
+        self.pos_seg._group.button(2).setToolTip(i18n.t("按顺序轮流点击多个点位，或每个节拍同时点全部点位"))
         self.pos_seg.changed.connect(self._on_pos_mode)
         body.addWidget(ruled(form_row("点击位置", self.pos_seg)))
 
@@ -438,7 +517,194 @@ class ClickerPage(ResponsivePage):
         self.delay = NumberBox(_num(self._cfg, "delay_ms", 300, 0, 60000), "ms",
                                minimum=0, maximum=60000, step=100)
         body.addWidget(form_row("启动延迟", self.delay, hint="留出挪开手的时间"))
+
+        wrap = QWidget()
+        wv = QVBoxLayout(wrap)
+        wv.setContentsMargins(0, 0, 0, 0)
+        wv.setSpacing(14)
+        wv.addWidget(card)
+        self.card_points = self._build_points_card()
+        self.card_points.setVisible(self.pos_seg.index() == 2)
+        wv.addWidget(self.card_points)
+        wv.addStretch(1)
+        return wrap
+
+    def _build_points_card(self) -> Card:
+        card = Card("多点位坐标", "按先后顺序或同时点")
+        self.points_card = card
+        body = card.body()
+        body.setSpacing(0)
+
+        self.multi_seg = Segmented(["先后顺序", "同时点"],
+                                   1 if self._multi_mode == "parallel" else 0)
+        self.multi_seg.changed.connect(self._on_multi_mode)
+        body.addWidget(ruled(form_row("点位方式", self.multi_seg)))
+
+        inner = QWidget()
+        iv = QVBoxLayout(inner)
+        iv.setContentsMargins(14, 10, 14, 12)
+        iv.setSpacing(8)
+
+        self.points_scroll = QScrollArea()
+        self.points_scroll.setWidgetResizable(True)
+        self.points_scroll.setFrameShape(QFrame.NoFrame)
+        self.points_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.points_scroll.setMinimumHeight(112)
+        self.points_scroll.setMaximumHeight(180)
+        self.points_scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+        holder = QWidget()
+        holder.setAttribute(Qt.WA_StyledBackground, False)
+        self.points_list = QVBoxLayout(holder)
+        self.points_list.setContentsMargins(0, 0, 0, 0)
+        self.points_list.setSpacing(2)
+        self.points_list.addStretch(1)
+        self.points_scroll.setWidget(holder)
+        iv.addWidget(self.points_scroll)
+
+        br = QHBoxLayout()
+        br.setSpacing(8)
+        self.btn_multi_pick = QPushButton("＋ 屏幕取点")
+        self.btn_multi_pick.setProperty("variant", "ghost")
+        self.btn_multi_pick.setCursor(Qt.PointingHandCursor)
+        self.btn_multi_pick.setFixedHeight(32)
+        self.btn_multi_pick.setToolTip(i18n.t("在屏幕上连续点选多个位置，圆圈带序号，确认后保存"))
+        self.btn_multi_pick.clicked.connect(self.pick_multi_points)
+        br.addWidget(self.btn_multi_pick, 1)
+        self.btn_multi_clear = QPushButton("清空")
+        self.btn_multi_clear.setProperty("variant", "ghost")
+        self.btn_multi_clear.setCursor(Qt.PointingHandCursor)
+        self.btn_multi_clear.setFixedSize(64, 32)
+        self.btn_multi_clear.clicked.connect(self._clear_multi_points)
+        br.addWidget(self.btn_multi_clear)
+        iv.addLayout(br)
+
+        self.show_marks_chk = QCheckBox("屏幕上显示点位圆圈与序号")
+        self.show_marks_chk.setChecked(self._cfg.get("show_point_marks", True) is not False)
+        self.show_marks_chk.toggled.connect(self._on_marks_toggled)
+        iv.addWidget(self.show_marks_chk)
+
+        self.multi_resume_chk = QCheckBox("顺序模式接着上次位置点")
+        self.multi_resume_chk.setChecked(bool(self._cfg.get("multi_resume", False)))
+        self.multi_resume_chk.toggled.connect(lambda _on: self._save_config())
+        iv.addWidget(self.multi_resume_chk)
+
+        self.points_hint = QLabel("")
+        self.points_hint.setWordWrap(True)
+        self.points_hint.setStyleSheet("color:" + theme.TEXT3 + "; font-size:11px; background:transparent;")
+        iv.addWidget(self.points_hint)
+        body.addWidget(inner)
         return card
+
+    def _on_marks_toggled(self, _on: bool) -> None:
+        self._save_config()
+        self._refresh_marks_overlay()
+
+    def _on_multi_mode(self, idx: int) -> None:
+        self._multi_mode = "sequence" if idx == 0 else "parallel"
+        self._save_config()
+        self._refresh_point_rows()
+        self._refresh_summary()
+
+    def _refresh_point_rows(self) -> None:
+        if not hasattr(self, "points_list"):
+            return
+        while self.points_list.count() > 1:
+            item = self.points_list.takeAt(0)
+            w = item.widget() if item is not None else None
+            if w is not None:
+                # 立即隐藏并从父容器摘除，避免 deleteLater 延迟到下一轮事件循环时旧行叠画在新行上
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        total = len(self._points)
+        for i, (x, y) in enumerate(self._points):
+            row = PointRow(i, total, x, y, self._move_point, self._delete_point)
+            self.points_list.insertWidget(self.points_list.count() - 1, row)
+        if not self._points:
+            empty = QLabel(i18n.t("还没有点位，点下方「＋ 屏幕取点」在屏幕上点选"))
+            empty.setWordWrap(True)
+            empty.setStyleSheet("color:" + theme.TEXT3 + "; font-size:12px; padding:6px 2px; background:transparent;")
+            self.points_list.insertWidget(0, empty)
+        self.points_card.set_sub(str(total) + " " + i18n.t("个点位") + " · " + (i18n.t("先后顺序") if self._multi_mode == "sequence" else i18n.t("同时点")))
+        self.points_hint.setText(i18n.t(
+            "先后顺序：每拍按 1→2→… 轮流点一个位置，可用 ↑↓ 调整顺序"
+            if self._multi_mode == "sequence" else
+            "同时点：每个节拍把全部点位一次点出；顺序不影响点击"
+        ))
+        self._refresh_marks_overlay()
+
+    def _move_point(self, idx: int, delta: int) -> None:
+        j = int(idx) + int(delta)
+        if 0 <= idx < len(self._points) and 0 <= j < len(self._points):
+            self._points[idx], self._points[j] = self._points[j], self._points[idx]
+            self._point_cursor = 0
+            self._save_config()
+            self._refresh_point_rows()
+
+    def _delete_point(self, idx: int) -> None:
+        if 0 <= idx < len(self._points):
+            self._points.pop(idx)
+            self._point_cursor = 0
+            self._save_config()
+            self._refresh_point_rows()
+            self._refresh_summary()
+
+    def _clear_multi_points(self) -> None:
+        self._points = []
+        self._point_cursor = 0
+        self._save_config()
+        self._refresh_point_rows()
+        self._refresh_summary()
+
+    def pick_multi_points(self) -> None:
+        """隐藏主窗口 → 全屏多点位取点（圆圈序号/顺序/拖动）→ 确认后写入多点位。"""
+        if self.engine.is_running():
+            self._note("请先停止连点再编辑多点位", error=True)
+            return
+        window = self.window()
+        was_visible = window.isVisible()
+        if was_visible:
+            window.hide()
+        picker = MultiPointPicker(self._points, self._multi_mode)
+        ok = picker.exec() == QDialog.Accepted
+        if was_visible:
+            window.show()
+            window.raise_()
+            window.activateWindow()
+        if ok:
+            self._points = [(int(x), int(y)) for x, y in picker.points]
+            self._multi_mode = picker.multi_mode
+            self.multi_seg.setIndex(0 if self._multi_mode == "sequence" else 1)
+            self._point_cursor = 0
+            self.pos_seg.setIndex(2)
+            self._on_pos_mode(2)
+            self._refresh_point_rows()
+            self._save_config()
+
+    # -- 常驻屏幕点位圆圈标记层 ---------------------------------------------
+    def _refresh_marks_overlay(self) -> None:
+        if self.pos_seg.index() != 2 or not self._points or (
+                hasattr(self, "show_marks_chk") and not self.show_marks_chk.isChecked()):
+            if self._marks_overlay is not None:
+                self._marks_overlay.hide()
+            if hasattr(self, "_mark_timer") and self._mark_timer.isActive():
+                self._mark_timer.stop()
+            return
+        if self._marks_overlay is None:
+            self._marks_overlay = PointMarksOverlay()
+        self._marks_overlay.set_points(self._points, self._multi_mode)
+        self._marks_overlay.show()
+        if not self._mark_timer.isActive():
+            self._mark_timer.start()
+
+    def _poll_hit_marks(self) -> None:
+        if self._marks_overlay is None or not self._marks_overlay.isVisible():
+            return
+        seq = getattr(self.engine, "hit_seq", 0)
+        if seq != self._last_hit_seq:
+            self._last_hit_seq = seq
+            for x, y in list(getattr(self.engine, "last_hits", []) or [])[-4:]:
+                self._marks_overlay.pulse(x, y)
 
     def _build_tips(self) -> QWidget:
         panel = Block("使用提示")
@@ -585,7 +851,9 @@ class ClickerPage(ResponsivePage):
             ev.addStretch(1)
             self.preset_list.insertWidget(0, box, 1)
 
-        if fixed and self._active_preset is not None:
+        if self.pos_seg.index() == 2:
+            self._set_presets_sub("当前为多点位模式（左侧多点位坐标生效）", "active")
+        elif fixed and self._active_preset is not None:
             self._set_presets_sub(
                 i18n.t(f"● 已锁定 {self._active_preset.name}（{self._active_preset.x}, {self._active_preset.y}）"),
                 "active",
@@ -661,9 +929,12 @@ class ClickerPage(ResponsivePage):
     # 状态同步
     # ------------------------------------------------------------------
     def _on_pos_mode(self, idx: int) -> None:
+        if hasattr(self, "card_points"):
+            self.card_points.setVisible(idx == 2)
         self._refresh_presets()
         self._refresh_summary()
         self._save_config()
+        self._refresh_point_rows()
 
     def _on_mode(self, idx: int) -> None:
         self._hold_mode = "toggle" if idx == 0 else "hold"
@@ -728,6 +999,8 @@ class ClickerPage(ResponsivePage):
         pos = i18n.t("固定坐标") if self.pos_seg.index() == 1 else i18n.t("跟随鼠标")
         if self.pos_seg.index() == 1 and self._active_preset is not None:
             pos = f"{self._active_preset.name}"
+        elif self.pos_seg.index() == 2:
+            pos = i18n.t("多点位") + f" {len(self._points)} (" + (i18n.t("同时") if self._multi_mode == "parallel" else i18n.t("顺序")) + ")"
         self.hint_label.setText(i18n.t(
             f'<span style="color:{theme.TEXT};">{self._trigger.label}</span> 触发 · '
             f'输出 {self._output.label} · '
@@ -738,6 +1011,9 @@ class ClickerPage(ResponsivePage):
         fixed = None
         if self.pos_seg.index() == 1 and self._active_preset is not None:
             fixed = (self._active_preset.x, self._active_preset.y)
+        pts = tuple(self._points) if self.pos_seg.index() == 2 else ()
+        m_resume = bool(self.multi_resume_chk.isChecked()) if hasattr(self, "multi_resume_chk") else False
+        start_idx = (self._point_cursor % len(pts)) if (pts and m_resume and self._multi_mode == "sequence") else 0
         return ClickConfig(
             interval_ms=self.interval.ms(),
             output=self._output,
@@ -747,6 +1023,10 @@ class ClickerPage(ResponsivePage):
             jitter=self.jitter.value(),
             rhythm=RHYTHMS[self.rhythm_seg.index()][0],
             fixed_pos=fixed,
+            points=pts,
+            multi_mode=self._multi_mode,
+            multi_resume=m_resume,
+            start_point_idx=start_idx,
         )
 
     # ------------------------------------------------------------------
@@ -761,6 +1041,12 @@ class ClickerPage(ResponsivePage):
         if self.pos_seg.index() == 1 and self._active_preset is None:
             self._set_presets_sub("⚠ 固定坐标还没选坐标，先取点或套用一个", "warn")
             return
+        if self.pos_seg.index() == 2 and not self._points:
+            self._note("多点位还没有坐标，先点「＋ 屏幕取点」添加点位", error=True)
+            return
+        if self._multi_mode != "sequence" or not (hasattr(self, "multi_resume_chk") and self.multi_resume_chk.isChecked()):
+            self._point_cursor = 0
+        self._last_hit_seq = getattr(self.engine, "hit_seq", 0)
 
         self._last_click = 0
         self._last_elapsed = 0.0
@@ -776,6 +1062,7 @@ class ClickerPage(ResponsivePage):
             self._note(f"触发键与输出键相同，运行期间触发键已临时屏蔽；按 {estop.hotkey().label} 或「停止」结束")
 
         self.engine.start(self._build_config())
+        self._refresh_marks_overlay()
 
     def stop(self) -> None:
         self.engine.stop()
@@ -822,6 +1109,14 @@ class ClickerPage(ResponsivePage):
             self.watcher.stop()
         except Exception:
             pass
+        try:
+            if self._mark_timer.isActive():
+                self._mark_timer.stop()
+            if self._marks_overlay is not None:
+                self._marks_overlay.hide()
+                self._marks_overlay.close()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # 引擎回调
@@ -849,6 +1144,7 @@ class ClickerPage(ResponsivePage):
     def _on_engine_started(self) -> None:
         self._estop = False
         self._set_state("连点中…", True)
+        self._refresh_marks_overlay()
         self.engine_toggled.emit(True)
 
     def _on_engine_stopped(self) -> None:
@@ -858,6 +1154,9 @@ class ClickerPage(ResponsivePage):
         else:
             self._set_state("已就绪", False)
         self.watcher.set_trigger_enabled(True)
+        self._point_cursor = int(getattr(self.engine, "last_point_idx", self._point_cursor) or 0)
+        self._save_config()
+        self._refresh_marks_overlay()
         self.engine_toggled.emit(False)
 
     def _on_tick(self, clicks: int, elapsed: float) -> None:

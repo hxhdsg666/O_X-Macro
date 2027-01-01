@@ -372,4 +372,4 @@ class WindowMultiPicker(QDialog):
         self.accept()
 
 
-ThemeAppName = "O_X 宏"
+ThemeAppName = "huXuh's Macro"

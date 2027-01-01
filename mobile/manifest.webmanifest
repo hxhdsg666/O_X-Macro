@@ -1,0 +1,32 @@
+{
+  "name": "huXuh's Macro 手机版",
+  "short_name": "huXuh's Macro",
+  "description": "huXuh's Macro 移动端：触控连点、宏录制回放、脚本库与 AI 生成。",
+  "lang": "zh-CN",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1B1D1F",
+  "theme_color": "#1B1D1F",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

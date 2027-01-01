@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 _FILE: Path | None = None
@@ -20,7 +21,16 @@ def path() -> Path:
     global _FILE
     if _FILE is None:
         base = os.environ.get("APPDATA")
-        root = Path(base) / "O_X_Macro" if base else Path.home() / ".o_x_macro"
+        root = Path(base) / "huXuh_Macro" if base else Path.home() / ".huxuh_macro"
+        # 首次使用新目录时，从同级旧版 *_Macro 目录复制迁移（只复制不删除，脚本/宏/AI 配置不丢）
+        if base and not (root / "config.json").is_file():
+            for legacy in sorted(Path(base).glob("*_Macro")):
+                if legacy.is_dir() and (legacy / "config.json").is_file():
+                    try:
+                        shutil.copytree(legacy, root, dirs_exist_ok=True)
+                    except OSError:
+                        pass
+                    break
         root.mkdir(parents=True, exist_ok=True)
         _FILE = root / "config.json"
     return _FILE

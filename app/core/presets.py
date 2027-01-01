@@ -22,7 +22,7 @@ class CoordPreset:
 
 
 class PresetStore:
-    """读写 %APPDATA%/O_X_Macro/coords.json，损坏时安静地重建。"""
+    """读写 %APPDATA%/huXuh_Macro/coords.json，损坏时安静地重建。"""
 
     def __init__(self):
         self.items: list[CoordPreset] = []

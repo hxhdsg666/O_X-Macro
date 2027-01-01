@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = Path(__file__).resolve().parent / "output"
 BUILD = Path(__file__).resolve().parent / "_build"
 
-APP_NAME = "O_X Macro"
+APP_NAME = "huXuh's Macro"
 MAIN = ROOT / "main.py"
 LOGO = ROOT / "app/assets/brand/logo.jpg"
 ICON = ROOT / "app/assets/brand/app.ico"
@@ -86,7 +86,7 @@ def _make_image_assets() -> Path | None:
         # 版本号直接取 app/__init__.py，避免向导徽章与程序版本不一致
         init_txt = (ROOT / "app/__init__.py").read_text(encoding="utf-8")
         m = _re.search(r'__version__\s*=\s*"([^"]+)"', init_txt)
-        version = m.group(1) if m else "1.2.2"
+        version = m.group(1) if m else "1.3.0"
 
         def rgba(hex_color: str, alpha: int) -> QColor:
             """带 alpha 的十六进制颜色（PySide6 不接受 QColor(str, alpha)）。"""
@@ -205,7 +205,7 @@ def _make_image_assets() -> Path | None:
         p.setPen(QColor(LIME))
         p.setFont(font(mono, 15, QFont.Weight.DemiBold))
         p.drawText(QRectF(42, 18, 186, 36), Qt.AlignLeft | Qt.AlignVCenter,
-                   "O_X / BOOT READY")
+                   "huXuh / BOOT READY")
         rounded_panel(p, QRectF(236, 20, 68, 28), 6,
                       rgba("#141618", 230), QColor("#3A3E42"), 1.5)
         p.setPen(QColor(CREAM))
@@ -230,7 +230,7 @@ def _make_image_assets() -> Path | None:
         p.setPen(QColor(CREAM))
         p.setFont(font(display, 42, QFont.Weight.DemiBold))
         p.drawText(QRectF(0, 286, W, 66), Qt.AlignHCenter | Qt.AlignVCenter,
-                   "O_X Macro")
+                   "huXuh's Macro")
         p.fillRect(118, 360, 92, 3, QColor(LIME))
         p.setPen(QColor("#A4A199"))
         p.setFont(font(numeric, 15, QFont.Weight.Medium, 2.5))
@@ -313,7 +313,7 @@ def _make_image_assets() -> Path | None:
         p.setPen(rgba("#1B1D1F", 80))
         p.setFont(font(mono, 14))
         p.drawText(QRectF(382, 812, 330, 30), Qt.AlignLeft | Qt.AlignVCenter,
-                   "O_X // LOCAL MACRO CONSOLE")
+                   "huXuh // LOCAL MACRO CONSOLE")
         p.end()
         back.save(str(WIZARD_BACK), "PNG")
         return ICON if ICON.exists() else None
@@ -328,28 +328,32 @@ def make_icon() -> Path | None:
 
 
 def write_version_file(version: str, desc: str, orig_name: str, internal: str) -> Path:
-    """生成 PyInstaller --version-file 用的 Windows 版本资源脚本（右键属性显示 1.2.2 等）。"""
+    """生成 PyInstaller --version-file 用的 Windows 版本资源脚本（右键属性显示 1.3.0 等）。"""
     vf = BUILD / f"{internal}_version_info.txt"
     vf.parent.mkdir(parents=True, exist_ok=True)
     parts = tuple(int(x) for x in (version.split(".") + ["0", "0", "0"])[:4])
+    company = "huXuh"
+    product = "huXuh's Macro"
+    copyright_text = "Copyright (c) huXuh's Macro contributors"
     txt = (
         "VSVersionInfo(\n"
         f"  ffi=FixedFileInfo(filevers={parts}, prodvers={parts}, mask=0x3f, flags=0x0, "
         "OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),\n"
         "  kids=[\n"
         f"    StringFileInfo([StringTable('080404B0', ["
-        f"StringStruct('CompanyName', 'O_X'), "
+        f"StringStruct('CompanyName', {company!r}), "
         f"StringStruct('FileDescription', {desc!r}), "
         f"StringStruct('FileVersion', {version!r}), "
         f"StringStruct('InternalName', {internal!r}), "
-        f"StringStruct('LegalCopyright', 'Copyright (c) O_X Macro contributors'), "
+        f"StringStruct('LegalCopyright', {copyright_text!r}), "
         f"StringStruct('OriginalFilename', {orig_name!r}), "
-        f"StringStruct('ProductName', 'O_X Macro'), "
+        f"StringStruct('ProductName', {product!r}), "
         f"StringStruct('ProductVersion', {version!r})])]),\n"
         "    VarFileInfo([VarStruct('Translation', [2052, 1200])])\n"
         "  ]\n"
         ")\n"
     )
+    compile(txt, str(vf), "exec")  # 写入前先确保生成的资源脚本能被 Python 解析
     vf.write_text(txt, encoding="utf-8")
     return vf
 
@@ -358,7 +362,7 @@ def _read_version() -> str:
     import re as _re
     m = _re.search(r'__version__\s*=\s*"([^"]+)"',
                    (ROOT / "app/__init__.py").read_text(encoding="utf-8"))
-    return m.group(1) if m else "1.2.2"
+    return m.group(1) if m else "1.3.0"
 
 
 def run(cmd: list[str], **kw) -> None:
@@ -396,7 +400,7 @@ def build_onedir(target: str) -> Path:
     # 不再是一堆 python314.dll / base_library.zip / _bz2.pyd 散在外面的
     # 「Python 项目」样子——这才是市面软件的目录结构。
     cmd = [
-        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+        sys.executable, "-m", "PyInstaller", "--noconfirm",
         "--onedir", "--windowed", "--contents-directory", "_internal",
         "--name", APP_NAME,
         "--distpath", str(OUT),
@@ -413,13 +417,16 @@ def build_onedir(target: str) -> Path:
         if icon is not None:
             cmd += ["--icon", str(icon)]
         ver = _read_version()
-        vf = write_version_file(ver, "O_X Macro", f"{APP_NAME}.exe", APP_NAME)
+        vf = write_version_file(ver, "huXuh's Macro", f"{APP_NAME}.exe", "huXuh_Macro")
         cmd += ["--version-file", str(vf)]
     cmd.append(str(MAIN))
     run(cmd)
     dist = OUT / APP_NAME
     if not dist.exists():
         raise RuntimeError(f"PyInstaller 产物不存在: {dist}")
+    # 不随包分发设计画布源文件
+    for mf in dist.rglob("*.miora"):
+        mf.unlink()
     return dist
 
 
@@ -434,10 +441,10 @@ def build_installer(dist: Path) -> Path | None:
         return None
 
     # 1) Inno Setup 静默核心：负责文件复制、快捷方式、HKCU Run、卸载器
-    iss = Path(__file__).resolve().parent / "O_X_Macro.iss"
-    core = OUT / "O_X_Macro_Setup_core.exe"
+    iss = Path(__file__).resolve().parent / "huXuh_Macro.iss"
+    core = OUT / "huXuh_Macro_Setup_core.exe"
     run([iscc, str(iss), f"/DAppBuildDir={dist}", f"/DAppOutputDir={OUT}",
-         "/DMyOutputBase=O_X_Macro_Setup_core"])
+         "/DMyOutputBase=huXuh_Macro_Setup_core"])
     if not core.exists():
         raise RuntimeError(f"Inno core installer not produced: {core}")
 
@@ -445,8 +452,8 @@ def build_installer(dist: Path) -> Path | None:
     ui = Path(__file__).resolve().parent / "setup_ui.py"
     ui_build = BUILD / "ui"
     cmd = [
-        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-        "--onefile", "--windowed", "--name", "O_X_Macro_Setup",
+        sys.executable, "-m", "PyInstaller", "--noconfirm",
+        "--onefile", "--windowed", "--name", "huXuh_Macro_Setup",
         "--distpath", str(OUT),
         "--workpath", str(ui_build),
         "--specpath", str(ui_build),
@@ -457,12 +464,12 @@ def build_installer(dist: Path) -> Path | None:
     ]
     if ICON.exists():
         cmd += ["--icon", str(ICON)]
-    vf = write_version_file(_read_version(), "O_X Macro Setup", "O_X_Macro_Setup.exe",
-                            "O_X_Macro_Setup")
+    vf = write_version_file(_read_version(), "huXuh's Macro Setup", "huXuh_Macro_Setup.exe",
+                            "huXuh_Macro_Setup")
     cmd += ["--version-file", str(vf)]
     cmd.append(str(ui))
     run(cmd)
-    exe = OUT / "O_X_Macro_Setup.exe"
+    exe = OUT / "huXuh_Macro_Setup.exe"
     return exe if exe.exists() else None
 
 

@@ -9,7 +9,7 @@
     · Alt + 回车：全局监听，不依赖窗口是否还能点；
     · 设置页「应急恢复」也有一个按钮，走的是同一条路。
 
-备份文件：%APPDATA%/O_X_Macro/backups/<时间戳>.json
+备份文件：%APPDATA%/huXuh_Macro/backups/<时间戳>.json
     {"created": "...", "reason": "...", "config": {...}, "coords": [...]}
 """
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """单实例防误触：Windows 命名管道 QLocalServer / QLocalSocket。
 
-重复启动 O_X 宏时，不新建第二个进程窗口，而是发一条 "activate" 消息
+重复启动 huXuh's Macro 时，不新建第二个进程窗口，而是发一条 "activate" 消息
 唤起已有主窗口并立即退出。
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from ctypes import wintypes
 from PySide6.QtCore import QIODevice, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-PIPE_NAME = 'O_X_Macro_Instance'
+PIPE_NAME = 'huXuh_Macro_Instance'
 
 
 def send_command(command: str, timeout_ms: int = 120) -> bool:

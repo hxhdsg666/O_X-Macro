@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""O_X 宏 —— 程序入口（默认单实例）。
+"""huXuh's Macro —— 程序入口（默认单实例）。
 
 用法：python main.py
 重复启动只唤起已有主窗口，不会开第二个程序进程。
@@ -70,7 +70,7 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
-    app.setApplicationDisplayName('O_X')
+    app.setApplicationDisplayName(__app_name__)
     app.setApplicationVersion(__version__)
 
     # 已有主实例：只发 activate 消息唤起它并立即退出，不加载配置、不挂热键

@@ -95,8 +95,8 @@ TEXT = {
     "点最小化收回托盘，双击图标恢复窗口":
         "Minimize into system tray; double-click the icon to restore",
     "开机自启动": "Start with Windows",
-    "登录 Windows 后自动启动 O_X 宏":
-        "Launch O_X Macro automatically after you sign in to Windows",
+    "登录 Windows 后自动启动 huXuh's Macro":
+        "Launch huXuh's Macro automatically after you sign in to Windows",
     "回放后回到窗口": "Restore After Playback",
     "全局回放结束后把面板叫回来": "Bring the panel back after global playback",
     "应急恢复": "Emergency Restore", "Alt + 回车 也能随时恢复":
@@ -264,8 +264,8 @@ TEXT = {
     '0 = 无间隔': '0 = no gap',
     '0 = 瞬按': '0 = instant tap',
     '0 = 静音 · 拖动可试听': '0 = mute · drag to preview',
-    'O_X 宏': 'O_X Macro',
-    'O_X 宏 · AI': 'O_X Macro · AI',
+    'huXuh\'s Macro': 'huXuh\'s Macro',
+    'huXuh\'s Macro · AI': 'huXuh\'s Macro · AI',
     '↥ 导出预设': 'Export Preset',
     '↧ 导入预设': 'Import Preset',
     '↺ 恢复隐藏': 'Restore Hidden',
@@ -1229,6 +1229,39 @@ PHRASES = {
 }
 
 
+
+# 多点位连点（先后顺序 / 同时点）词条
+TEXT.update({
+    "多点位": "Multi-point",
+    "多点位坐标": "Multi-point Coords",
+    "先后顺序": "Sequential",
+    "同时点": "Simultaneous",
+    "点位方式": "Multi-point Mode",
+    "按先后顺序或同时点": "Sequence or simultaneous",
+    "按顺序轮流点击多个点位，或每个节拍同时点全部点位": "Click points in order, or all points on each beat",
+    "先后顺序：每拍按 1→2→… 轮流点一个位置，可用 ↑↓ 调整顺序": "Sequential: tap 1→2→… in turn; use ↑↓ to reorder",
+    "同时点：每个节拍把全部点位一次点出；顺序不影响点击": "Simultaneous: fire all points together each beat; order does not matter",
+    "还没有点位，点下方「＋ 屏幕取点」在屏幕上点选": "No points yet — click + Screen Pick below to choose on screen",
+    "屏幕上显示点位圆圈与序号": "Show numbered point circles on screen",
+    "顺序模式接着上次位置点": "Resume sequential order from last point",
+    "当前为多点位模式（左侧多点位坐标生效）": "Multi-point mode active (see Multi-point Coords on the left)",
+    "多点位还没有坐标，先点「＋ 屏幕取点」添加点位": "No points yet — click + Screen Pick to add points first",
+    "请先停止连点再编辑多点位": "Stop clicking before editing points",
+    "在屏幕上连续点选多个位置，圆圈带序号，确认后保存": "Click multiple positions on screen; numbered circles are saved after Confirm",
+    "点空白加圈 · 拖圆微调 · 点圆调序": "Click empty space to add · drag circles to fine-tune · click circle to reorder",
+    "先后 1→2": "Seq 1→2",
+    "确认": "Confirm",
+    "前移": "Move Up",
+    "后移": "Move Down",
+    "撤销": "Undo",
+    "点": "Point",
+    "个点位": "points",
+    "顺序": "seq",
+    "同时": "parallel",
+})
+PHRASES.update({
+    "第 {*} 点": "Point {0}",
+})
 def _compile_phrases() -> list:
     """把 PHRASES 编成正则：{*} 变成捕获组，按出现顺序回填到英文 {0}{1}。"""
     import re as _re

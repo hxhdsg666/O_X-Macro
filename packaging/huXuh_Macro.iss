@@ -1,17 +1,17 @@
-; Inno Setup 6.7 脚本 —— O_X Macro 安装包
+; Inno Setup 6.7 脚本 —— huXuh's Macro 安装包
 ; 由 packaging/build.py 调用：
-;   ISCC.exe /DAppBuildDir=<onedir目录> /DAppOutputDir=<输出目录> O_X_Macro.iss
+;   ISCC.exe /DAppBuildDir=<onedir目录> /DAppOutputDir=<输出目录> huXuh_Macro.iss
 ;
 ; 外观沿用主程序「精密操作台」：铝灰背景 + 石墨品牌卡 + 青柠标记；
 ; 需要 Inno Setup 6.7+（自定义向导背景图/配色）。
 
-#define MyAppName "O_X Macro"
-#define MyAppVersion "1.2.2"
-#define MyAppPublisher "O_X"
-#define MyAppURL "https://github.com/hxhdsg666/O_X-Macro"
-#define MyAppExeName "O_X Macro.exe"
+#define MyAppName "huXuh's Macro"
+#define MyAppVersion "1.3.0"
+#define MyAppPublisher "huXuh"
+#define MyAppURL "https://github.com/hxhdsg666/huXuh-Macro"
+#define MyAppExeName "huXuh's Macro.exe"
 #ifndef MyOutputBase
-  #define MyOutputBase "O_X_Macro_Setup"
+  #define MyOutputBase "huXuh_Macro_Setup"
 #endif
 ; 安装向导品牌图（由 packaging/build.py 从本机头像 + 仓库字体生成）
 #ifndef AppAssetsDir
@@ -19,7 +19,7 @@
 #endif
 
 #ifndef AppBuildDir
-  #define AppBuildDir "output\O_X Macro"
+  #define AppBuildDir "output\huXuh's Macro"
 #endif
 #ifndef AppOutputDir
   #define AppOutputDir "output"
@@ -40,7 +40,7 @@ VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
-VersionInfoCopyright=Copyright (c) O_X Macro contributors
+VersionInfoCopyright=Copyright (c) huXuh's Macro contributors
 ; 装到当前用户目录，普通权限即可安装（不弹 UAC）
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#MyAppName}
@@ -79,6 +79,10 @@ Name: "startmenuicon"; Description: "{cm:StartMenuDesc}"; GroupDescription: "{cm
 Name: "autostart"; Description: "{cm:AutoStartDesc}"; GroupDescription: "{cm:ExtraGroup}"
 Name: "taskbarpin"; Description: "{cm:TaskbarDesc}"; GroupDescription: "{cm:ExtraGroup}"; Flags: unchecked
 
+[InstallDelete]
+; 覆盖安装前先清掉旧主程序 exe（文件名已随新品牌更换），避免新旧两个 exe 并存
+Type: files; Name: "{app}\*.exe"
+
 [Files]
 Source: "{#AppBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -94,7 +98,7 @@ Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBa
 
 [Registry]
 ; 开机自启动：与设置页开关读写同一处（HKCU Run），卸载时自动清掉
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "O_X Macro"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "huXuh's Macro"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
@@ -103,29 +107,28 @@ Filename: "{#MyAppURL}"; Description: "{cm:VisitProject}"; Flags: shellexec post
 [Messages]
 ; 欢迎页标题/简介带多行排版，在 [Code] InitializeWizard 里按语言直接赋值
 english.SelectTasksLabel2=Choose the extras you want, then click Next. Both can be changed later inside the app.
-english.FinishedHeadingLabel=O_X Macro is ready to use
-english.FinishedLabel=O_X Macro has been installed. Macros, settings, AI chats and screenshots stay on this device - uninstalling never deletes them.
+english.FinishedHeadingLabel=huXuh's Macro is ready to use
+english.FinishedLabel=huXuh's Macro has been installed. Macros, settings, AI chats and screenshots stay on this device - uninstalling never deletes them.
 chinesesimplified.SelectTasksLabel2=选择需要的附加选项，然后点击「下一步」。这些选项之后也能在软件设置里更改。
-chinesesimplified.FinishedHeadingLabel=O_X 宏 已准备就绪
-chinesesimplified.FinishedLabel=O_X 宏 已安装完成。宏、设置、AI 会话与截图都保存在本机用户目录，卸载不会删除它们。
+chinesesimplified.FinishedHeadingLabel=huXuh's Macro 已准备就绪
+chinesesimplified.FinishedLabel=huXuh's Macro 已安装完成。宏、设置、AI 会话与截图都保存在本机用户目录，卸载不会删除它们。
 
 [CustomMessages]
 english.ExtraGroup=Shortcuts and startup
-english.AutoStartDesc=Start O_X Macro automatically when I sign in to Windows
+english.AutoStartDesc=Start huXuh's Macro automatically when I sign in to Windows
 english.StartMenuDesc=Create a Start Menu shortcut
 english.TaskbarDesc=Add a shortcut to the taskbar
 english.VisitProject=Open the GitHub project page
-english.AppShortcutComment=O_X Macro - Local macro studio: record and replay, auto-click, script library and AI macros. Everything stays on this device.
+english.AppShortcutComment=huXuh's Macro - Local macro studio: record and replay, auto-click, script library and AI macros. Everything stays on this device.
 chinesesimplified.ExtraGroup=快捷方式与启动
-chinesesimplified.AutoStartDesc=开机自动启动 O_X 宏（登录 Windows 后自动运行）
+chinesesimplified.AutoStartDesc=开机自动启动 huXuh's Macro（登录 Windows 后自动运行）
 chinesesimplified.StartMenuDesc=创建开始菜单快捷方式
 chinesesimplified.TaskbarDesc=添加任务栏快捷方式
 chinesesimplified.VisitProject=打开 GitHub 项目主页
-chinesesimplified.AppShortcutComment=O_X 宏 · 本机鼠标宏工作室｜录制回放 · 连点器 · 脚本库 · AI 生成宏，全部在本机完成
+chinesesimplified.AppShortcutComment=huXuh's Macro · 本机鼠标宏工作室｜录制回放 · 连点器 · 脚本库 · AI 生成宏，全部在本机完成
 
 [Code]
-{ 欢迎页：按语言直接写品牌标题与多行简介（默认文案只有一句，放不下品牌介绍）。
-  O_X 的 O 是大写；粗体无衬线字体里大写 O 比中文小，容易被误看成小写 o。 }
+{ 欢迎页：品牌标题用 Chr(39) 拼接撇号，避免 Pascal 单引号字符串转义歧义。 }
 procedure InitializeWizard;
 var
   Title: String;
@@ -133,13 +136,13 @@ var
 begin
   if ActiveLanguage = 'chinesesimplified' then
   begin
-    Title := 'O_X 宏';
+    Title := 'huXuh' + Chr(39) + 's Macro';
     Desc := '本机宏工作室：录制回放、连点、脚本库与 AI 生成宏，全部在本机完成。' + #13#10#13#10 +
             '安装到当前用户目录，无需管理员权限。';
   end
   else
   begin
-    Title := 'O_X Macro';
+    Title := 'huXuh' + Chr(39) + 's Macro';
     Desc := 'Local macro studio - record, replay, auto-click and script with AI.' + #13#10#13#10 +
             'Installs to your user folder. No administrator rights needed.';
   end;

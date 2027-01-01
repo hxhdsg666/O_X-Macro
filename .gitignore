@@ -43,3 +43,9 @@ app/assets/brand/setup_bg.png
 *.log
 .DS_Store
 Thumbs.db
+
+# ---- 安卓签名私钥 / 设计画布 / 多点构建缓存 ----
+packaging/_build*/
+*.keystore
+mobile/android/keystore/
+*.miora

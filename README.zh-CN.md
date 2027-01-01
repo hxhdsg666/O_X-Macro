@@ -1,4 +1,4 @@
-# O_X Macro · 本机鼠标宏工作室
+# huXuh's Macro · 本机鼠标宏工作室
 
 Windows 桌面自动化工具：录制鼠标/键盘操作并按原节奏回放，或直接开连点器；带脚本库、全局热键、AI 生成宏与多套主题。
 
@@ -28,20 +28,39 @@ Windows 桌面自动化工具：录制鼠标/键盘操作并按原节奏回放�
 
 ---
 
+## 手机版（Android 悬浮窗 + 移动端 PWA）
+
+手机端在 `mobile/`：同一套界面与逻辑既能在手机 / 平板浏览器里以 PWA 运行，也能装进 Android 原生壳（`mobile/android/`）获得系统级能力。
+
+- **手机**：底部 5 标签栏 + 单列卡片 + 运行浮条；**平板 / iPad**：自动切换侧边栏 + 双栏（横屏展开文字导航），设备检测在「设置 → 设备」与 AI 环境检测里实时显示。
+- **Android 原生壳（推荐）**：`mobile/android/output/huXuh_Macro_Mobile_1.3.0.apk`（约 1.2 MB）。开启无障碍服务后出现**小孩照片圆形悬浮球**：点开可开始 / 停止连点、回放当前脚本、录制手势、全屏取点、**AI 识别屏幕**、**悬浮 AI 宏**、统一触发与急停；连点与回放通过无障碍 `dispatchGesture` 在**任意 App** 上生效（悬浮层用 `TYPE_ACCESSIBILITY_OVERLAY`，不需要额外悬浮窗权限）。
+- **浏览器悬浮球**：PWA 页面默认带可拖动的小孩照片悬浮球与同款紧凑控制面板（默认 216px 双列 10 键，可拖动移动、右下角缩放并记住位置/宽度；「AI 宏」直接在面板内输入、生成与回放；页面内生效），Android 原生壳下自动隐藏，由系统悬浮球接管。
+- **浏览器 / PWA / iPhone·iPad**：`python mobile/serve.py` 后手机浏览器打开打印的局域网地址，可添加到主屏幕；浏览器版连点与回放只在本应用页面内生效（iOS 系统不允许跨 App 自动点击）。
+- 功能对齐桌面端：连点器（节奏 / 抖动 / 次数 / 延迟 / 坐标预设 / 整屏缩略图舞台 / **多点位：先后点、同时点** / 全屏取点「拖动准星 + 确认保存 + 圆圈序号标记」）、宏录制（点击 / 长按 / 滑动、回放速度 / 循环 / 间隙、回放舞台）、脚本库（搜索 / 排序 / 编辑 / 复制 / 删除 / 批量 / 导入导出 / 选择模式）、AI 宏（16 服务商 4 协议、**接口配置自动保存**、多模态屏幕识别与元素边界定位、专用高精度技能 `mobile/skills/macro.md`、记忆、历史、重试 / 取消）、设置（9 主题、中 / 英、显示取点标记、数据导出导入、设备检测）；启动带进入应用动画。
+- 详细说明、原生架构与限制见 [`mobile/README.md`](mobile/README.md) 与 [`mobile/android/README.md`](mobile/android/README.md)。
+
+![手机版总览](docs/visual-mobile-overview.png)
+
+![Android 悬浮窗五态](docs/screenshots/mobile-floating-overview.png)
+
+---
+
 ## 安装
 
 ### 方式一：安装包（推荐）
 
-到 [Releases](https://github.com/hxhdsg666/O_X-Macro/releases) 下载对应系统的安装包：
+到 [Releases](https://github.com/hxhdsg666/huXuh-Macro/releases) 下载对应系统的安装包：
 
 | 文件 | 适用系统 |
 |---|---|
-| `O_X_Macro_Setup_x64.exe` | Windows 10/11 · 64 位 |
-| `O_X_Macro_Setup_arm64.exe` | Windows 11 · ARM64（如可用） |
+| `huXuh_Macro_Setup_x64.exe` | Windows 10/11 · 64 位 |
+| `huXuh_Macro_Setup_arm64.exe` | Windows 11 · ARM64（如可用） |
+| `huXuh_Macro_Mobile_1.3.0.apk` | Android 8.0+ · 手机 / 平板（原生悬浮球 + 无障碍跨应用连点/回放） |
 
 安装程序是自绘深色一键安装器（中 / 英文可随时在右上角切换，默认匹配系统语言），普通用户权限即可安装，不会弹 UAC：
 
-- **安装目录**：默认 `%LOCALAPPDATA%\Programs\O_X Macro`，点「自定义设置 → 更改位置」可自选，并实时显示所需空间与磁盘可用空间
+- **安卓升级提示**：v1.3.0 起品牌更名为 **huXuh's Macro**，包名改为 `com.huxuh.macro`。Android 会把它当作全新应用：请先在旧版 App 里导出数据备份，再安装新 APK、在系统无障碍里开启一次 **huXuh's Macro** 服务，回到新 App 导入备份，最后手动卸载旧版。今后 v1.3.x 之间可直接覆盖安装，不再清空无障碍授权
+- **安装目录**：默认 `%LOCALAPPDATA%\Programs\huXuh's Macro`，点「自定义设置 → 更改位置」可自选，并实时显示所需空间与磁盘可用空间
 - **快捷方式**：可按需勾选创建桌面快捷方式、开始菜单快捷方式、添加到任务栏；桌面图标悬停时会显示本软件的功能介绍
 - **开机自启动**：默认勾选，登录 Windows 后自动启动本程序；之后也可以在软件「设置 → 运行 → 开机自启动」随时开关（与安装程序写的是同一处注册表项）
 - 勾选同意协议后点「立即安装」，完成后可直接启动程序；卸载走「设置 → 应用」或开始菜单的卸载入口，卸载时会一并清掉开机自启动项与快捷方式
@@ -51,16 +70,16 @@ Windows 桌面自动化工具：录制鼠标/键盘操作并按原节奏回放�
 **关于杀毒误报**：部分杀毒软件（含 Windows Defender）可能报毒，这是**所有 PyInstaller 打包的
 Python 程序都会遇到的误报**——exe 是自带运行时的自解压包，运行时会释放 `.dll/.pyd`，行为像加壳。
 源码完全开源可审计，也可用「方式二」直接从源码运行。若被拦截：在 Windows 安全中心
-「保护历史记录」里选「允许设备」，或把安装目录（`%LOCALAPPDATA%\Programs\O_X Macro`）加入排除项。
-本软件不联网、只写安装目录和 `%APPDATA%\O_X_Macro`，没有任何额外安装载荷。
+「保护历史记录」里选「允许设备」，或把安装目录（`%LOCALAPPDATA%\Programs\huXuh's Macro`）加入排除项。
+本软件不联网、只写安装目录和 `%APPDATA%\huXuh_Macro`，没有任何额外安装载荷。
 
 ### 方式二：源码运行
 
 需要 Windows 10/11 + Python 3.11+（普通权限即可，无需管理员）：
 
 ```bash
-git clone https://github.com/hxhdsg666/O_X-Macro.git
-cd O_X-Macro
+git clone https://github.com/hxhdsg666/huXuh-Macro.git
+cd huXuh-Macro
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
@@ -77,10 +96,10 @@ python main.py
 
 | 内容 | 位置 |
 |---|---|
-| 宏脚本 | `%APPDATA%\O_X_Macro\macros\` |
-| 配置 / 主题 / 语言 | `%APPDATA%\O_X_Macro\config.json` |
-| 坐标预设 | `%APPDATA%\O_X_Macro\coords.json` |
-| 备份 | `%APPDATA%\O_X_Macro\backups\` |
+| 宏脚本 | `%APPDATA%\huXuh_Macro\macros\` |
+| 配置 / 主题 / 语言 | `%APPDATA%\huXuh_Macro\config.json` |
+| 坐标预设 | `%APPDATA%\huXuh_Macro\coords.json` |
+| 备份 | `%APPDATA%\huXuh_Macro\backups\` |
 
 不采集、不上传任何用户数据。AI 功能只有在你主动填写接口地址和 Key 后才会联网请求该服务商。
 
@@ -89,7 +108,7 @@ python main.py
 ## 目录结构
 
 ```
-O_X-Macro/
+huXuh-Macro/
 ├── main.py                  程序入口：QApplication、样式、启动画面
 ├── requirements.txt         运行依赖
 ├── app/
@@ -134,3 +153,15 @@ python packaging/build.py
 ## 许可
 
 MIT License — 可自由使用、修改、商用，请保留署名与声明。
+
+### 手机版 v4 真机体验更新
+
+- **无障碍权限永久保留**：APK 改为固定密钥签名（`mobile/android/keystore/`）+ 版本号递增，以后覆盖安装不再丢无障碍授权；读取系统真实授权状态并在服务绑定中自动等待连接（注：从早期随机签名旧包换到固定密钥包需最后一次卸载重装）。
+- **启动动画只弹图二**：关闭 Android 12+ 白底图标 SplashScreen 预览，冷启动首帧即 `#141618` 深灰并衔接小孩照片 + `huXuh's Macro` 动画；修复状态栏黑图标与白滚动条。
+- **舞台不误触 & 小窗不闪**：舞台只有轻点才取点、滑动照常滚屏；小窗原地刷新不销毁按钮 + 手势执行自动穿透，急停/停止随时点得到；提供极简图标条（▶/■）/ 精简折叠 / 全部 / 自定义功能块四种模式，小窗内可加连点点位、切先后/同时、换脚本、回放、接着上次、回原页回放和 AI 宏。
+- **圆圈点位与断点续接**：点位圆圈与顺序连线常驻显示（穿透触摸），命中时圆圈脉冲反馈；全屏取点点空白即落圈、可拖圆调位/调序/试按/确认；回放自动切回录制时的 App（`moveTaskToFront` 不重启动）或网页标签页与滚动位置；暂停/停止/急停保存断点，「接着上次」与「按住接着放」（松手停在断点）与电脑端一致。
+
+### 电脑版连点器：多点位坐标（先后顺序 / 同时点）
+
+- 连点器「点击位置」新增**多点位**模式：在屏幕上连续点选多个位置（圆圈+序号即时显示并连线，可拖动微调、点圆圈前移/后移/删除、方向键像素微调，顶部「确认」才保存）。
+- 支持**先后顺序**（按 1→2→… 轮流点击，可 ↑↓ 调序，可勾选「接着上次位置点」）与**同时点**（每个节拍通过一次 SendInput 批量发出全部点位点击）一键切换；运行时屏幕上显示穿透鼠标的序号圆圈与命中脉冲环，原有单点预设与跟随鼠标不受影响。

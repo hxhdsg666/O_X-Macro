@@ -27,7 +27,7 @@ from . import icons, theme
 
 
 class BrandMark(QWidget):
-    """产品标记：墨色圆角方块里一枚鼠标光标 + 一颗录制红点（O_X 的两件本行物件）。"""
+    """产品标记：墨色圆角方块里一枚鼠标光标 + 一颗录制红点（huXuh 的两件本行物件）。"""
 
     def __init__(self, size: int = 38, parent=None):
         super().__init__(parent)
@@ -67,7 +67,7 @@ class BrandLogo(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         path = Path(__file__).resolve().parent / "assets" / "brand" / "logo.jpg"
         self._pm = icons.round_pixmap(str(path), size, max(10, size // 3))
-        self.setToolTip("O_X 宏")
+        self.setToolTip("huXuh's Macro")
 
     def paintEvent(self, e):
         p = QPainter(self)

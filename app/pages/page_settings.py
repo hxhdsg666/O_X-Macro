@@ -361,7 +361,7 @@ class SettingsPage(QWidget):
         if autostart.supported():
             self.sw_autostart = Switch(autostart.is_enabled())
             self.sw_autostart.toggled.connect(self._on_autostart_toggled)
-            rb.addWidget(_form_row("开机自启动", "登录 Windows 后自动启动 O_X 宏",
+            rb.addWidget(_form_row("开机自启动", "登录 Windows 后自动启动 huXuh's Macro",
                                    self.sw_autostart))
             rb.addWidget(hline())
 
@@ -441,7 +441,7 @@ class SettingsPage(QWidget):
         for i, (k, v) in enumerate(
             (
                 ("版本", f"v{__version__} · "
-                         + ("O_X Macro" if i18n.is_en() else __release_name__)),
+                         + ("huXuh's Macro" if i18n.is_en() else __release_name__)),
                 ("界面引擎", "PySide6 6.12"),
                 ("数据存储", "本机 JSON · 不上传"),
             )
